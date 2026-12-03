@@ -15,24 +15,40 @@
 
 #include "./Flax/Shadows/ShadowsCommon.hlsl"
 #include "./Flax/GBufferCommon.hlsl"
+#include "./Flax/Lighting/HeightFogCommon.hlsl"
 #include "./Flax/Lighting/LightingCommon.hlsl"
 #if SHADOWS_CSM_DITHERING || SHADOWS_PCSS
 #include "./Flax/Math/Random.hlsl"
 #endif
 
-#if FEATURE_LEVEL >= FEATURE_LEVEL_SM5 || defined(WGSL)
-#define SAMPLE_SHADOW_MAP(shadowMap, shadowUV, sceneDepth) shadowMap.SampleCmpLevelZero(ShadowSamplerLinear, shadowUV, sceneDepth)
-#define SAMPLE_SHADOW_MAP_OFFSET(shadowMap, shadowUV, texelOffset, sceneDepth) shadowMap.SampleCmpLevelZero(ShadowSamplerLinear, shadowUV, sceneDepth, texelOffset)
+// V2 stores independent maps in array slices; legacy renderers retain their 2D atlas layout.
+#if SHADOWS_TEXTURE_ARRAY
+#define SHADOW_TEXTURE_TYPE Texture2DArray<float>
+#define SHADOW_UV_TYPE float3
+#define SHADOW_SAMPLE_UV(uv) float3((uv).xy, shadowMapUV.z)
+#define SHADOW_TILE_OFFSET(tile) float2(frac((tile).z), (tile).w)
+#define SHADOW_MAP_DIMENSIONS(tex, size) uint arrayWidth, arrayHeight, arrayLayers; tex.GetDimensions(arrayWidth, arrayHeight, arrayLayers); size = float2(arrayWidth, arrayHeight)
 #else
-#define SAMPLE_SHADOW_MAP(shadowMap, shadowUV, sceneDepth) DEPTH_CMP(sceneDepth, shadowMap.SampleLevel(SamplerLinearClamp, shadowUV, 0).r)
-#define SAMPLE_SHADOW_MAP_OFFSET(shadowMap, shadowUV, texelOffset, sceneDepth) (sceneDepth, shadowMap.SampleLevel(SamplerLinearClamp, shadowUV, 0, texelOffset).r)
+#define SHADOW_TEXTURE_TYPE Texture2D<float>
+#define SHADOW_UV_TYPE float2
+#define SHADOW_SAMPLE_UV(uv) (uv)
+#define SHADOW_TILE_OFFSET(tile) ((tile).zw)
+#define SHADOW_MAP_DIMENSIONS(tex, size) tex.GetDimensions(size.x, size.y)
+#endif
+
+#if FEATURE_LEVEL >= FEATURE_LEVEL_SM5 || defined(WGSL)
+#define SAMPLE_SHADOW_MAP(shadowMap, shadowUV, sceneDepth) shadowMap.SampleCmpLevelZero(ShadowSamplerLinear, SHADOW_SAMPLE_UV(shadowUV), sceneDepth)
+#define SAMPLE_SHADOW_MAP_OFFSET(shadowMap, shadowUV, texelOffset, sceneDepth) shadowMap.SampleCmpLevelZero(ShadowSamplerLinear, SHADOW_SAMPLE_UV(shadowUV), sceneDepth, texelOffset)
+#else
+#define SAMPLE_SHADOW_MAP(shadowMap, shadowUV, sceneDepth) DEPTH_CMP(sceneDepth, shadowMap.SampleLevel(SamplerLinearClamp, SHADOW_SAMPLE_UV(shadowUV), 0).r)
+#define SAMPLE_SHADOW_MAP_OFFSET(shadowMap, shadowUV, texelOffset, sceneDepth) (sceneDepth, shadowMap.SampleLevel(SamplerLinearClamp, SHADOW_SAMPLE_UV(shadowUV), 0, texelOffset).r)
 #endif
 #if defined(WGSL)
-#define LOAD_SHADOW_MAP(shadowMap, shadowUV) SAMPLE_RT_DEPTH(shadowMap, shadowUV)
+#define LOAD_SHADOW_MAP(shadowMap, shadowUV) SAMPLE_RT_DEPTH(shadowMap, SHADOW_SAMPLE_UV(shadowUV))
 #elif VULKAN || FEATURE_LEVEL < FEATURE_LEVEL_SM5
-#define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerPointClamp, shadowUV, 0).r
+#define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerPointClamp, SHADOW_SAMPLE_UV(shadowUV), 0).r
 #else
-#define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerLinearClamp, shadowUV, 0).r
+#define LOAD_SHADOW_MAP(shadowMap, shadowUV) shadowMap.SampleLevel(SamplerLinearClamp, SHADOW_SAMPLE_UV(shadowUV), 0).r
 #endif
 
 float4 GetShadowMask(ShadowSample shadow)
@@ -56,7 +72,7 @@ uint GetCubeFaceIndex(float3 direction)
     return cubeFaceIndex;
 }
 
-float2 GetLightShadowAtlasUV(ShadowData shadow, ShadowTileData shadowTile, float3 samplePosition, out float4 shadowPosition)
+SHADOW_UV_TYPE GetLightShadowAtlasUV(ShadowData shadow, ShadowTileData shadowTile, float3 samplePosition, out float4 shadowPosition)
 {
     // Project into shadow space (WorldToShadow is pre-multiplied to convert Clip Space to UV Space)
     shadowPosition = mul(float4(samplePosition, 1.0f), shadowTile.WorldToShadow);
@@ -68,12 +84,15 @@ float2 GetLightShadowAtlasUV(ShadowData shadow, ShadowTileData shadowTile, float
     shadowPosition.xyz /= shadowPosition.w;
 
     // UV Space -> Atlas Tile UV Space
-    float2 shadowMapUV = saturate(shadowPosition.xy);
-    shadowMapUV = shadowMapUV * shadowTile.ShadowToAtlas.xy + shadowTile.ShadowToAtlas.zw;
-    return shadowMapUV;
+    float2 uv = saturate(shadowPosition.xy) * shadowTile.ShadowToAtlas.xy + SHADOW_TILE_OFFSET(shadowTile.ShadowToAtlas);
+#if SHADOWS_TEXTURE_ARRAY
+    return float3(uv, floor(shadowTile.ShadowToAtlas.z));
+#else
+    return uv;
+#endif
 }
 
-float SampleShadowMap(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth)
+float SampleShadowMap(SHADOW_TEXTURE_TYPE shadowMap, SHADOW_UV_TYPE shadowMapUV, float sceneDepth)
 {
     float result = SAMPLE_SHADOW_MAP(shadowMap, shadowMapUV, sceneDepth);
 #if SHADOWS_QUALITY == 1
@@ -97,11 +116,35 @@ float SampleShadowMap(Texture2D<float> shadowMap, float2 shadowMapUV, float scen
 }
 
 // [Shadow map sampling method used in The Witness, https://github.com/TheRealMJP/Shadows]
-float SampleShadowMapOptimizedPCF(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth)
+float SampleShadowMapOptimizedPCF(SHADOW_TEXTURE_TYPE shadowMap, SHADOW_UV_TYPE shadowMapUV, float sceneDepth, float filterScale = 1)
 {
+    // Enlarging the optimized contiguous PCF grid exposes repeated blocker silhouettes.
+    // Use the same quality budget on a rotated disk for the wider fog footprint.
+    if (filterScale > 1.01f)
+    {
+        float2 size;
+        SHADOW_MAP_DIMENSIONS(shadowMap, size);
+        const uint count = SHADOWS_QUALITY <= 1 ? 4 : SHADOWS_QUALITY == 2 ? 9 : 16;
+        const float baseRadius = SHADOWS_QUALITY == 0 ? .5f : SHADOWS_QUALITY == 1 ? 1.5f : SHADOWS_QUALITY == 2 ? 2.5f : 3.5f;
+        float angle = frac(sin(dot(floor(shadowMapUV.xy * size), float2(12.9898f,78.233f))) * 43758.5453f) * 6.2831853f;
+        float2 rotation;
+        sincos(angle, rotation.y, rotation.x);
+        float sum = 0;
+        UNROLL
+        for (uint i = 0; i < count; i++)
+        {
+            float2 disk;
+            // The unrolled disk coordinates are constants; rotate only once per receiver.
+            sincos(i * 2.39996323f, disk.y, disk.x);
+            disk = float2(disk.x * rotation.x - disk.y * rotation.y, disk.x * rotation.y + disk.y * rotation.x);
+            disk *= sqrt((i + .5f) / count);
+            sum += SAMPLE_SHADOW_MAP(shadowMap, shadowMapUV.xy + disk * baseRadius * filterScale / size, sceneDepth);
+        }
+        return sum / count;
+    }
 #if SHADOWS_QUALITY != 0
     float2 shadowMapSize;
-    shadowMap.GetDimensions(shadowMapSize.x, shadowMapSize.y);
+    SHADOW_MAP_DIMENSIONS(shadowMap, shadowMapSize);
 
     float2 uv = shadowMapUV.xy * shadowMapSize; // 1 unit - 1 texel
     float2 shadowMapSizeInv = 1.0f / shadowMapSize;
@@ -113,6 +156,7 @@ float SampleShadowMapOptimizedPCF(Texture2D<float> shadowMap, float2 shadowMapUV
     float t = (uv.y + 0.5 - baseUV.y);
     baseUV -= float2(0.5, 0.5);
     baseUV *= shadowMapSizeInv;
+    shadowMapSizeInv *= filterScale;
 
     float sum = 0;
 #endif
@@ -296,21 +340,25 @@ float2 SampleShadowPCSSRotate(float2 pos, float2 rotation)
 }
 
 // [Percentage-Closer Soft Shadows, Randima Fernando, NVIDIA]
-float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle)
+float SampleShadowMapPCSS(SHADOW_TEXTURE_TYPE shadowMap, SHADOW_UV_TYPE shadowMapUV, float sceneDepth, float4 shadowToAtlas, float sourceAngle, float filterScale = 1)
 {
+    if (sourceAngle <= 0)
+        return SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, sceneDepth, filterScale);
     // Scale samples to shadow map tile
     float2 shadowMapSize;
-    shadowMap.GetDimensions(shadowMapSize.x, shadowMapSize.y);
+    SHADOW_MAP_DIMENSIONS(shadowMap, shadowMapSize);
     float resolution = shadowMapSize.x * shadowToAtlas.x;
     float minRadius = 0.3f / resolution;
-    float2 uvMin = shadowToAtlas.zw;
-    float2 uvMax = shadowToAtlas.xy + shadowToAtlas.zw;
+    float2 uvMin = SHADOW_TILE_OFFSET(shadowToAtlas);
+    float2 uvMax = shadowToAtlas.xy + SHADOW_TILE_OFFSET(shadowToAtlas);
 
-    // Fix penumbra size to be consistent across different shadow map resolutions
+    // V2 array UVs cover one complete shadow map. Keep the light's angular extent independent of texel resolution.
+#if !SHADOWS_TEXTURE_ARRAY
     sourceAngle *= resolution / 1024.0;
+#endif
 
     // Rotate the sampling pattern based on the pixel position to reduce banding artifacts (use shadow-space position for stability)
-    float rotationAngle = RandN1(shadowMapUV) * PI;
+    float rotationAngle = RandN1(shadowMapUV.xy) * PI;
     float2 rotation;
     sincos(rotationAngle, rotation.x, rotation.y);
 
@@ -321,14 +369,14 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
 #else
     float searchRadius = sourceAngle * saturate(sceneDepth - 0.02f) / sceneDepth;
 #endif
-    searchRadius = max(searchRadius, minRadius);
+    searchRadius = max(searchRadius, max(minRadius, (filterScale - 1) * 3.5f / resolution));
     uint blockers = 0;
     float avgBlockerDistance = 0.0f;
     for (uint i = 0; i < SHADOWS_PCSS_SAMPLES; i++)
     {
         float2 offset = VogelPoints[i] * searchRadius;
         offset = SampleShadowPCSSRotate(offset, rotation);
-        offset = shadowMapUV + offset;
+        offset = shadowMapUV.xy + offset;
         offset = clamp(offset, uvMin, uvMax);
         float shadowMapDepth = LOAD_SHADOW_MAP(shadowMap, offset);
         if (DEPTH_CMP(shadowMapDepth, sceneDepth))
@@ -351,7 +399,7 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
     sceneDepth *= lerp(1, 0.985f, saturate(penumbra * 4.0f));
 #endif
 #endif
-    float filterRadius = penumbra * sourceAngle;
+    float filterRadius = max(penumbra * sourceAngle, (filterScale - 1) * 3.5f / resolution);
     filterRadius = max(filterRadius, minRadius); // Don't use too small filter near blockers to avoid jagged edges
 
     // Filter shadowmap
@@ -360,7 +408,7 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
     {
         float2 offset = VogelPoints[i] * filterRadius;
         offset = SampleShadowPCSSRotate(offset, rotation);
-        offset = shadowMapUV + offset;
+        offset = shadowMapUV.xy + offset;
         offset = clamp(offset, uvMin, uvMax);
 #if REVERSE_Z
         shadow += LOAD_SHADOW_MAP(shadowMap, offset) < sceneDepth;
@@ -373,15 +421,52 @@ float SampleShadowMapPCSS(Texture2D<float> shadowMap, float2 shadowMapUV, float 
 
 #endif
 
+// ShadowStage owns the fog filter parameters. Filtering grows with optical path
+// length. Only the redistributed light uses this wider PCF footprint.
+float GetFogShadowFilter(ShadowData data, ShadowTileData tile, LightData light,
+    SHADOW_TEXTURE_TYPE map, SHADOW_UV_TYPE shadowMapUV, float4 projected, float3 position)
+{
+#if SHADOWS_TEXTURE_ARRAY
+    if (data.FogProfile.x <= 0 || data.FogSettings.x <= 0) return 1;
+    float distance;
+    float3 lightPosition;
+    if (light.Radius > 0)
+    {
+        lightPosition = light.Position;
+        distance = length(lightPosition - position);
+    }
+    else
+    {
+        float blocker = LOAD_SHADOW_MAP(map, shadowMapUV);
+        float depthScale = length(float3(tile.WorldToShadow[0].z, tile.WorldToShadow[1].z, tile.WorldToShadow[2].z));
+        distance = max(DEPTH_DIFF(projected.z, blocker), 0) / max(depthScale, 0.000001f);
+        lightPosition = position + light.Direction * distance;
+    }
+    float transmission = HeightFogTransmittance(lightPosition, position, data.FogProfile);
+    float radius = min(data.FogProfile.w, distance * sqrt(max((1 - data.FogSettings.y) * (1 - transmission), 0)) * .5f) * data.FogSettings.x;
+    float3 dx = (tile.WorldToShadow[0].xyz - projected.xyz * tile.WorldToShadow[0].w) / projected.w;
+    float3 dy = (tile.WorldToShadow[1].xyz - projected.xyz * tile.WorldToShadow[1].w) / projected.w;
+    float3 dz = (tile.WorldToShadow[2].xyz - projected.xyz * tile.WorldToShadow[2].w) / projected.w;
+    float2 dimensions;
+    SHADOW_MAP_DIMENSIONS(map, dimensions);
+    float footprint = max(length(float3(dx.x,dy.x,dz.x)) * dimensions.x * tile.ShadowToAtlas.x,
+                          length(float3(dx.y,dy.y,dz.y)) * dimensions.y * tile.ShadowToAtlas.y) * radius;
+    float baseRadius = SHADOWS_QUALITY == 0 ? .5f : SHADOWS_QUALITY == 1 ? 1.5f : SHADOWS_QUALITY == 2 ? 2.5f : 3.5f;
+    return max(1, min(footprint / baseRadius, 64));
+#else
+    return 1;
+#endif
+}
+
 // Samples the shadow cascade for the given directional light on the material surface (supports subsurface shadowing)
-ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, GBufferSample gBuffer, ShadowData shadow, float3 samplePosition, uint cascadeIndex)
+ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, GBufferSample gBuffer, ShadowData shadow, float3 samplePosition, uint cascadeIndex)
 {
     ShadowSample result;
     ShadowTileData shadowTile = LoadShadowsBufferTile(shadowsBuffer, light.ShadowsBufferAddress, cascadeIndex);
 
     // Project position into shadow atlas UV
     float4 shadowPosition;
-    float2 shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
+    SHADOW_UV_TYPE shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
 
     // Sample shadow map
 #if SHADOWS_PCSS
@@ -391,11 +476,14 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
     result.SurfaceShadow = SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, shadowPosition.z);
 #endif
 
-    // Increase the sharpness for higher cascades to match the filter radius
+#if !SHADOWS_TEXTURE_ARRAY
+    // Preserve the legacy atlas's cascade sharpness compensation.
     const float SharpnessScale[MaxNumCascades] = { 1.0f, 1.5f, 3.0f, 3.5f };
     shadow.Sharpness *= SharpnessScale[cascadeIndex];
+#endif
 
     result.TransmissionShadow = 1;
+    result.ScatteringShadow = 1;
 #if defined(USE_GBUFFER_CUSTOM_DATA)
 	// Subsurface shadowing
 	BRANCH
@@ -410,12 +498,26 @@ ShadowSample SampleDirectionalLightShadowCascade(LightData light, Buffer<float4>
 #endif
 
     result.SurfaceShadow = PostProcessShadow(shadow, result.SurfaceShadow);
+    result.ScatteringShadow = result.SurfaceShadow;
+#if SHADOWS_TEXTURE_ARRAY
+    shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
+    float fogFilterScale = GetFogShadowFilter(shadow, shadowTile, light, shadowMap, shadowMapUV, shadowPosition, samplePosition);
+    BRANCH
+    if (fogFilterScale > 1.01f)
+    {
+        // Preserve ballistic visibility. Broad PCF only approximates redistributed light.
+        ShadowData scattered = shadow;
+        scattered.Sharpness = 1;
+        result.ScatteringShadow = PostProcessShadow(scattered,
+            SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, shadowPosition.z, fogFilterScale));
+    }
+#endif
 
     return result;
 }
 
 // Samples the shadow for the given directional light on the material surface (supports subsurface shadowing)
-ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, GBufferSample gBuffer, float dither = 0.0f)
+ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, GBufferSample gBuffer, float dither = 0.0f)
 {
 #if !LIGHTING_NO_DIRECTIONAL
     // Skip if surface is in a full shadow
@@ -432,12 +534,54 @@ ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadow
     ShadowSample result;
     result.SurfaceShadow = 1;
     result.TransmissionShadow = 1;
+    result.ScatteringShadow = 1;
     
     // Load shadow data
     if (light.ShadowsBufferAddress == 0)
         return result; // No shadow assigned
     ShadowData shadow = LoadShadowsBuffer(shadowsBuffer, light.ShadowsBufferAddress);
 
+#if SHADOWS_TEXTURE_ARRAY
+    // Radial selection and camera-centred projections keep the quality rings stable under yaw, pitch and roll.
+    const float distance = length(gBuffer.ViewPos);
+    const float nearEnd = shadow.CascadeSplits[shadow.TilesCount - 1];
+    float3 samplePosition = gBuffer.WorldPos;
+#if !LIGHTING_NO_DIRECTIONAL
+    samplePosition += GetShadowPositionOffset(shadow.NormalOffsetScale, NoL, gBuffer.Normal);
+#endif
+    if (shadow.HasOuterCascade && distance >= nearEnd)
+        return SampleDirectionalLightShadowCascade(light, shadowsBuffer, shadowMap, gBuffer, shadow, samplePosition, shadow.TilesCount);
+    uint cascade = 0;
+    for (uint i = 0; i + 1 < shadow.TilesCount; i++)
+        if (distance > shadow.CascadeSplits[i]) cascade = i + 1;
+    result = SampleDirectionalLightShadowCascade(light, shadowsBuffer, shadowMap, gBuffer, shadow, samplePosition, cascade);
+    const float ringStart = cascade == 0 ? 0 : shadow.CascadeSplits[cascade - 1];
+    const float band = max((shadow.CascadeSplits[cascade] - ringStart) * shadow.CascadeBlendSize, 0.0001);
+    const float blend = smoothstep(shadow.CascadeSplits[cascade] - band, shadow.CascadeSplits[cascade], distance);
+    BRANCH
+    if (cascade + 1 < shadow.TilesCount && shadow.CascadeBlendSize > 0 && blend > 0)
+    {
+        ShadowSample next = SampleDirectionalLightShadowCascade(light, shadowsBuffer, shadowMap, gBuffer, shadow, samplePosition, cascade + 1);
+        result.SurfaceShadow = lerp(result.SurfaceShadow, next.SurfaceShadow, blend);
+        result.TransmissionShadow = lerp(result.TransmissionShadow, next.TransmissionShadow, blend);
+        result.ScatteringShadow = lerp(result.ScatteringShadow, next.ScatteringShadow, blend);
+    }
+    if (shadow.HasOuterCascade)
+    {
+        const float lastStart = shadow.TilesCount > 1 ? shadow.CascadeSplits[shadow.TilesCount - 2] : 0;
+        const float farBand = max(min(shadow.FadeDistance, nearEnd - lastStart), 0.0001);
+        const float farBlend = smoothstep(nearEnd - farBand, nearEnd, distance);
+        BRANCH
+        if (farBlend > 0)
+        {
+            ShadowSample outer = SampleDirectionalLightShadowCascade(light, shadowsBuffer, shadowMap, gBuffer, shadow, samplePosition, shadow.TilesCount);
+            result.SurfaceShadow = lerp(result.SurfaceShadow, outer.SurfaceShadow, farBlend);
+            result.TransmissionShadow = lerp(result.TransmissionShadow, outer.TransmissionShadow, farBlend);
+            result.ScatteringShadow = lerp(result.ScatteringShadow, outer.ScatteringShadow, farBlend);
+        }
+    }
+    return result;
+#else
     // Create a blend factor which is one before and at the fade plane
     float viewDepth = gBuffer.ViewPos.z;
     float fade = saturate((viewDepth - shadow.CascadeSplits[shadow.TilesCount - 1] + shadow.FadeDistance) / shadow.FadeDistance);
@@ -483,17 +627,20 @@ ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadow
 		float blendAmount = splitDist / shadow.CascadeBlendSize;
 		result.SurfaceShadow = lerp(nextResult.SurfaceShadow, result.SurfaceShadow, blendAmount);
 		result.TransmissionShadow = lerp(nextResult.TransmissionShadow, result.TransmissionShadow, blendAmount);
+		result.ScatteringShadow = lerp(nextResult.ScatteringShadow, result.ScatteringShadow, blendAmount);
     }
 #endif
 
 	result.SurfaceShadow = lerp(result.SurfaceShadow, 1, fade);
 	result.TransmissionShadow = lerp(result.TransmissionShadow, 1, fade);
+	result.ScatteringShadow = lerp(result.ScatteringShadow, 1, fade);
 
     return result;
+#endif
 }
 
 // Samples the shadow for the given local light on the material surface (supports subsurface shadowing)
-ShadowSample SampleLocalLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, GBufferSample gBuffer, float3 L, float toLightLength, uint tileIndex, float sourceAngle = 0)
+ShadowSample SampleLocalLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, GBufferSample gBuffer, float3 L, float toLightLength, uint tileIndex, float sourceAngle = 0)
 {
 #if !LIGHTING_NO_DIRECTIONAL
     // Skip if surface is in a full shadow
@@ -510,6 +657,7 @@ ShadowSample SampleLocalLightShadow(LightData light, Buffer<float4> shadowsBuffe
     ShadowSample result;
     result.SurfaceShadow = 1;
     result.TransmissionShadow = 1;
+    result.ScatteringShadow = 1;
 
     // Skip pixels outside of the light influence
     BRANCH
@@ -531,7 +679,7 @@ ShadowSample SampleLocalLightShadow(LightData light, Buffer<float4> shadowsBuffe
 
     // Project position into shadow atlas UV
     float4 shadowPosition;
-    float2 shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
+    SHADOW_UV_TYPE shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
 
     // Sample shadow map
 #if SHADOWS_PCSS
@@ -554,11 +702,25 @@ ShadowSample SampleLocalLightShadow(LightData light, Buffer<float4> shadowsBuffe
 #endif
 
     result.SurfaceShadow = PostProcessShadow(shadow, result.SurfaceShadow);
+    result.ScatteringShadow = result.SurfaceShadow;
+#if SHADOWS_TEXTURE_ARRAY
+    shadowMapUV = GetLightShadowAtlasUV(shadow, shadowTile, samplePosition, shadowPosition);
+    float fogFilterScale = GetFogShadowFilter(shadow, shadowTile, light, shadowMap, shadowMapUV, shadowPosition, samplePosition);
+    BRANCH
+    if (fogFilterScale > 1.01f)
+    {
+        // Preserve ballistic visibility. Broad PCF only approximates redistributed light.
+        ShadowData scattered = shadow;
+        scattered.Sharpness = 1;
+        result.ScatteringShadow = PostProcessShadow(scattered,
+            SampleShadowMapOptimizedPCF(shadowMap, shadowMapUV, shadowPosition.z, fogFilterScale));
+    }
+#endif
     return result;
 }
 
 // Samples the shadow for the given spot light on the material surface (supports subsurface shadowing)
-ShadowSample SampleSpotLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, GBufferSample gBuffer)
+ShadowSample SampleSpotLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, GBufferSample gBuffer)
 {
     float3 toLight = light.Position - gBuffer.WorldPos;
     float toLightLength = length(toLight);
@@ -571,7 +733,7 @@ ShadowSample SampleSpotLightShadow(LightData light, Buffer<float4> shadowsBuffer
 }
 
 // Samples the shadow for the given point light on the material surface (supports subsurface shadowing)
-ShadowSample SamplePointLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, GBufferSample gBuffer)
+ShadowSample SamplePointLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, GBufferSample gBuffer)
 {
     float3 toLight = light.Position - gBuffer.WorldPos;
     float toLightLength = length(toLight);
@@ -583,7 +745,34 @@ ShadowSample SamplePointLightShadow(LightData light, Buffer<float4> shadowsBuffe
     // TODO: make it physical-based (need to compare with path tracing)
     float sourceAngle = 0.02 * light.SourceRadius * length(light.Position - gBuffer.WorldPos) / light.Radius;
 
-    return SampleLocalLightShadow(light, shadowsBuffer, shadowMap, gBuffer, L, toLightLength, cubeFaceIndex, sourceAngle);
+    ShadowSample result = SampleLocalLightShadow(light, shadowsBuffer, shadowMap, gBuffer, L, toLightLength, cubeFaceIndex, sourceAngle);
+#if SHADOWS_TEXTURE_ARRAY
+    // V2 point faces have 110-degree projections. Blend only a narrow region inside their overlap,
+    // with symmetric weights so choosing a different dominant axis cannot introduce a discontinuity.
+    float3 direction = -L;
+    float3 magnitude = abs(direction);
+    float major = max(magnitude.x, max(magnitude.y, magnitude.z));
+    float3 weights = smoothstep(0.95, 1.0, magnitude / max(major, 0.000001));
+    float totalWeight = 1.0;
+    UNROLL
+    for (uint axis = 0; axis < 3; axis++)
+    {
+        uint face = axis * 2 + (direction[axis] < 0 ? 1 : 0);
+        BRANCH
+        if (face != cubeFaceIndex && weights[axis] > 0)
+        {
+            ShadowSample adjacent = SampleLocalLightShadow(light, shadowsBuffer, shadowMap, gBuffer, L, toLightLength, face, sourceAngle);
+            result.SurfaceShadow += adjacent.SurfaceShadow * weights[axis];
+            result.TransmissionShadow += adjacent.TransmissionShadow * weights[axis];
+            result.ScatteringShadow += adjacent.ScatteringShadow * weights[axis];
+            totalWeight += weights[axis];
+        }
+    }
+    result.SurfaceShadow /= totalWeight;
+    result.TransmissionShadow /= totalWeight;
+    result.ScatteringShadow /= totalWeight;
+#endif
+    return result;
 }
 
 GBufferSample GetDummyGBufferSample(float3 worldPosition)
@@ -595,7 +784,7 @@ GBufferSample GetDummyGBufferSample(float3 worldPosition)
 }
 
 // Samples the shadow for the given directional light at custom location
-ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, float3 worldPosition, float viewDepth, float dither = 0.0f)
+ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, float3 worldPosition, float viewDepth, float dither = 0.0f)
 {
     GBufferSample gBuffer = GetDummyGBufferSample(worldPosition);
     gBuffer.ViewPos.z = viewDepth;
@@ -603,14 +792,14 @@ ShadowSample SampleDirectionalLightShadow(LightData light, Buffer<float4> shadow
 }
 
 // Samples the shadow for the given spot light at custom location
-ShadowSample SampleSpotLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, float3 worldPosition)
+ShadowSample SampleSpotLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, float3 worldPosition)
 {
     GBufferSample gBuffer = GetDummyGBufferSample(worldPosition);
     return SampleSpotLightShadow(light, shadowsBuffer, shadowMap, gBuffer);
 }
 
 // Samples the shadow for the given point light at custom location
-ShadowSample SamplePointLightShadow(LightData light, Buffer<float4> shadowsBuffer, Texture2D<float> shadowMap, float3 worldPosition)
+ShadowSample SamplePointLightShadow(LightData light, Buffer<float4> shadowsBuffer, SHADOW_TEXTURE_TYPE shadowMap, float3 worldPosition)
 {
     GBufferSample gBuffer = GetDummyGBufferSample(worldPosition);
     return SamplePointLightShadow(light, shadowsBuffer, shadowMap, gBuffer);

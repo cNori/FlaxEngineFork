@@ -151,7 +151,7 @@ public:
     /// </summary>
     Array<NodeType*, FixedAllocation<PARTICLE_EMITTER_MAX_MODULES>> RibbonRenderingModules;
 
-    bool UsesVolumetricFogRendering = false;
+    bool UsesVolumetricRendering = false;
 
     virtual void InitializeNode(NodeType* node)
     {
@@ -505,7 +505,18 @@ public:
             USE_ATTRIBUTE(Age, Float, 1);
             break;
         }
-        // Volumetric Fog Rendering
+        // Mesh SDF volume rendering.
+        case GRAPH_NODE_MAKE_TYPE(15, 406):
+        {
+            node->Assets.Resize(2);
+            node->Assets[0] = Content::LoadAsync<Asset>((Guid)node->Values[2]);
+            node->Assets[1] = Content::LoadAsync<Asset>((Guid)node->Values[3]);
+            USE_ATTRIBUTE(Position, Float3, 0);
+            USE_ATTRIBUTE(Rotation, Float3, 1);
+            USE_ATTRIBUTE(Scale, Float3, 2);
+            break;
+        }
+        // Sphere volume rendering (preserves the legacy node identifier).
         case GRAPH_NODE_MAKE_TYPE(15, 405):
         {
             node->Assets.Resize(1);
@@ -551,7 +562,7 @@ public:
         LightModules.Clear();
         SortModules.Clear();
         RibbonRenderingModules.Clear();
-        UsesVolumetricFogRendering = false;
+        UsesVolumetricRendering = false;
 
         // Base
         BaseType::Clear();
@@ -659,7 +670,8 @@ public:
                     RibbonRenderingModules.Add(n);
                     break;
                 case 405:
-                    UsesVolumetricFogRendering = true;
+                case 406:
+                    UsesVolumetricRendering = true;
                     break;
                 }
                 break;

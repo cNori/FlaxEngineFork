@@ -5,6 +5,9 @@
 #include "Engine/Scripting/ScriptingType.h"
 #include "Engine/Graphics/Enums.h"
 
+/// <summary>Selects particle contributions collected by a renderer stage.</summary>
+enum class ParticleDrawTargets : uint8 { Geometry = 1, Lights = 2, Volumes = 4, All = 7 };
+DECLARE_ENUM_OPERATORS(ParticleDrawTargets);
 class TaskGraphSystem;
 struct RenderContextBatch;
 struct RenderView;
@@ -15,6 +18,10 @@ class ParticleSystem;
 class ParticleBuffer;
 class SceneRenderTask;
 class Actor;
+class Model;
+struct DrawCall;
+struct Matrix;
+struct BoundingBox;
 
 /// <summary>
 /// The particles simulation service.
@@ -51,7 +58,14 @@ public:
     /// <param name="renderContextBatch">The rendering context.</param>
     /// <param name="effect">The owning actor.</param>
     /// <param name="drawModes">The drawing modes.</param>
-    static void DrawParticles(RenderContextBatch& renderContextBatch, ParticleEffect* effect, DrawPass drawModes);
+    static void DrawParticles(RenderContextBatch& renderContextBatch, ParticleEffect* effect, DrawPass drawModes, ParticleDrawTargets targets = ParticleDrawTargets::All);
+
+    /// <summary>Gets the shape model selected by a Mesh Volume Rendering module.</summary>
+    static Model* GetVolumeModel(const DrawCall& draw);
+    /// <summary>Gets the non-negative world-space blend radius of a volume module.</summary>
+    static float GetVolumeBlendRadius(const DrawCall& draw);
+    /// <summary>Gets the transformed SDF bounds of one CPU mesh-volume particle.</summary>
+    static bool GetVolumeParticleBounds(ParticleBuffer* buffer, int32 index, Model* model, const Matrix& emitterWorld, BoundingBox& bounds);
 
 #if USE_EDITOR
     /// <summary>

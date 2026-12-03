@@ -9,6 +9,7 @@
 #include "Engine/Core/Math/Color32.h"
 #include "Engine/Core/Math/Vector3.h"
 #include "Engine/Core/Types/Span.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/RenderPipelineDebugDrawData.h"
 
 struct RenderView;
 class Collider;
@@ -21,6 +22,7 @@ class GPUVertexLayout;
 class RenderTask;
 class SceneRenderTask;
 class Actor;
+class ScriptingObject;
 struct Transform;
 
 /// <summary>
@@ -65,6 +67,21 @@ API_CLASS(Static) class FLAXENGINE_API DebugDraw
     /// </summary>
     /// <param name="context">The context or null.</param>
     API_FUNCTION() static void SetContext(void* context);
+    /// <summary>Gets the current custom debug context, or null for the global context.</summary>
+    API_FUNCTION() static void* GetContext();
+
+    /// <summary>Allocates an editor debug callback filter. Free with FreeTypeFilter.</summary>
+    API_FUNCTION() static void* AllocateTypeFilter();
+    /// <summary>Releases a filter after detaching it from its viewport task.</summary>
+    API_FUNCTION() static void FreeTypeFilter(void* filter);
+    /// <summary>Sets exact actor/script type overrides. Names remain valid across script reloads.</summary>
+    API_FUNCTION() static void ConfigureTypeFilter(void* filter, bool actorsVisible, bool scriptsVisible, const Array<StringAnsi>& actorOverrides, const Array<StringAnsi>& scriptOverrides);
+    /// <summary>Sets the current thread's callback filter and returns the previous filter for scoped restoration.</summary>
+    API_FUNCTION() static void* SetTypeFilter(void* filter);
+    /// <summary>Checks the active filter for an actor's exact scripting type.</summary>
+    static bool IsActorDebugDrawEnabled(const ScriptingObject* actor);
+    /// <summary>Checks script visibility and prevents duplicate callbacks during actor dispatch.</summary>
+    static bool IsScriptDebugDrawEnabled(const ScriptingObject* script);
 
     /// <summary>
     /// Checks if can clear all debug shapes displayed on screen. Can be used to disable this functionality when not needed for the user.
@@ -72,6 +89,15 @@ API_CLASS(Static) class FLAXENGINE_API DebugDraw
     /// <param name="context">The context.</param>
     /// <returns>True fi context can be cleared (has any shapes), otherwise false.</returns>
     API_FUNCTION() static bool CanClear(void* context = nullptr);
+#endif
+
+#if USE_EDITOR
+    // Copies/submits CPU primitives without rendering. Contexts retain their own world origin.
+    static void AppendContext(void* destination, const void* source);
+    static void SetContextOrigin(void* context, const Vector3& origin);
+    // Conservatively retains text and GPU geometry whose bounds are unavailable.
+    static uint32 CullContext(void* context, const BoundingFrustum& frustum, const Vector3& origin);
+    static uint32 GetPrimitiveCount(const void* context);
 #endif
 
     // Gets the last view position (world-space) when rendering the current context. Can be used for custom culling or LODing when drawing more complex shapes.
@@ -100,6 +126,9 @@ API_CLASS(Static) class FLAXENGINE_API DebugDraw
     /// <param name="selectedActorsCount">The size of the list of actors.</param>
     /// <param name="drawScenes">True if draw all debug shapes from scenes too or false if draw just from specified actor list.</param>
     API_FUNCTION() static void DrawActors(Actor** selectedActors, int32 selectedActorsCount, bool drawScenes);
+    /// <summary>Collects selected or scene debug shapes for one V2 debug stage category.</summary>
+    API_FUNCTION() static void DrawActorsForPipeline(Actor** selectedActors, int32 selectedActorsCount, RenderPipelineDebugDrawCategory category, bool drawScenes);
+
 
     /// <summary>
     /// Draws the debug shapes for the given actor and the actor's children

@@ -1,8 +1,11 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "BoxVolume.h"
+#include "Engine/Content/JsonAssetReference.h"
+class VolumeProfile;
 #include "Engine/Graphics/PostProcessSettings.h"
 #include "Engine/Level/Scene/SceneRendering.h"
 
@@ -14,88 +17,101 @@ class FLAXENGINE_API PostFxVolume : public BoxVolume, public IPostFxSettingsProv
 {
     DECLARE_SCENE_OBJECT(PostFxVolume);
 private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound=false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    ~PostFxVolume() override;
+    void Initialize() override;
+    void OnDeleteObject() override;
+
+private:
     int32 _priority;
     float _blendRadius;
     float _blendWeight;
     bool _isBounded;
 
 public:
+    /// <summary>Reusable editable effect profile. When empty, this volume contributes no effects.</summary>
+    API_FIELD(Attributes="EditorDisplay(\"PostFx Volume\"), EditorOrder(10)") JsonAssetReference<VolumeProfile> Profile;
+    API_PROPERTY(Attributes="EditorDisplay(\"PostFx Volume\"), EditorOrder(20)") bool GetIsGlobal() const { return !_isBounded; }
+    API_PROPERTY() void SetIsGlobal(bool value) { _isBounded = !value; }
     /// <summary>
     /// The ambient occlusion effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Ambient Occlusion\"), EditorOrder(100)")
+    API_FIELD(Attributes="HideInEditor")
     AmbientOcclusionSettings AmbientOcclusion;
 
     /// <summary>
     /// The Global Illumination effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Global Illumination\"), EditorOrder(150)")
+    API_FIELD(Attributes="HideInEditor")
     GlobalIlluminationSettings GlobalIllumination;
 
     /// <summary>
     /// The bloom effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Bloom\"), EditorOrder(200)")
+    API_FIELD(Attributes="HideInEditor")
     BloomSettings Bloom;
 
     /// <summary>
     /// The tone mapping effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Tone Mapping\"), EditorOrder(300)")
+    API_FIELD(Attributes="HideInEditor")
     ToneMappingSettings ToneMapping;
 
     /// <summary>
     /// The color grading effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Color Grading\"), EditorOrder(400)")
+    API_FIELD(Attributes="HideInEditor")
     ColorGradingSettings ColorGrading;
 
     /// <summary>
     /// The eye adaptation effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Eye Adaptation\"), EditorOrder(500)")
+    API_FIELD(Attributes="HideInEditor")
     EyeAdaptationSettings EyeAdaptation;
 
     /// <summary>
     /// The camera artifacts effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Camera Artifacts\"), EditorOrder(600)")
+    API_FIELD(Attributes="HideInEditor")
     CameraArtifactsSettings CameraArtifacts;
 
     /// <summary>
     /// The lens flares effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Lens Flares\"), EditorOrder(700)")
+    API_FIELD(Attributes="HideInEditor")
     LensFlaresSettings LensFlares;
 
     /// <summary>
     /// The depth of field effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Depth Of Field\"), EditorOrder(800)")
+    API_FIELD(Attributes="HideInEditor")
     DepthOfFieldSettings DepthOfField;
 
     /// <summary>
     /// The motion blur effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Motion Blur\"), EditorOrder(900)")
+    API_FIELD(Attributes="HideInEditor")
     MotionBlurSettings MotionBlur;
 
     /// <summary>
     /// The screen space reflections effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Screen Space Reflections\"), EditorOrder(1000)")
+    API_FIELD(Attributes="HideInEditor")
     ScreenSpaceReflectionsSettings ScreenSpaceReflections;
 
     /// <summary>
     /// The anti-aliasing effect settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"Anti Aliasing\"), EditorOrder(1100)")
+    API_FIELD(Attributes="HideInEditor")
     AntiAliasingSettings AntiAliasing;
 
     /// <summary>
     /// The PostFx materials rendering settings.
     /// </summary>
-    API_FIELD(Attributes="EditorDisplay(\"PostFx Materials\"), NoAnimate, EditorOrder(1200)")
+    API_FIELD(Attributes="HideInEditor")
     PostFxMaterialsSettings PostFxMaterials;
 
 public:
@@ -117,7 +133,7 @@ public:
     }
 
     /// <summary>
-    /// Gets the distance inside the volume at which blending with the volume's settings occurs.
+    /// Gets the blend distance in centimetres. Volumes blend outside the box.
     /// </summary>
     API_PROPERTY(Attributes="EditorDisplay(\"PostFx Volume\"), EditorOrder(70)")
     FORCE_INLINE float GetBlendRadius() const
@@ -126,7 +142,7 @@ public:
     }
 
     /// <summary>
-    /// Sets the distance inside the volume at which blending with the volume's settings occurs.
+    /// Sets the blend distance in centimetres. Volumes blend outside the box.
     /// </summary>
     API_PROPERTY() void SetBlendRadius(float value)
     {
@@ -153,7 +169,7 @@ public:
     /// <summary>
     /// Gets the value indicating whether the bounds of the volume are taken into account. If false, the volume affects the entire world, regardless of its bounds. If true, the volume only has an effect within its bounds.
     /// </summary>
-    API_PROPERTY(Attributes="EditorDisplay(\"PostFx Volume\"), EditorOrder(90)")
+    API_PROPERTY(Attributes="HideInEditor")
     FORCE_INLINE bool GetIsBounded() const
     {
         return _isBounded;

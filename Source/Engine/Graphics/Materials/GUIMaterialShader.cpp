@@ -23,7 +23,8 @@ PACK_STRUCT(struct GUIMaterialShaderData {
     Float4 ViewInfo;
     Float4 ScreenSize;
     Float4 ViewSize;
-    Float3 ViewPadding0;
+    float SceneFrameRate;
+    Float2 ViewPadding0;
     float ScaledTimeParam;
     });
 
@@ -59,6 +60,7 @@ void GUIMaterialShader::Bind(BindParameters& params)
         materialData->ViewDir = Float3::Forward;
         materialData->TimeParam = params.Time;
         materialData->ScaledTimeParam = params.ScaledTime;
+        materialData->SceneFrameRate = params.SceneFrameRate;
         materialData->ViewInfo = Float4::Zero;
         auto& viewport = Render2D::GetViewport();
         materialData->ScreenSize = Float4(viewport.Width, viewport.Height, 1.0f / viewport.Width, 1.0f / viewport.Height);

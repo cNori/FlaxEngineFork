@@ -495,6 +495,8 @@ void Material::InitCompilationOptions(ShaderCompilationOptions& options)
     options.Macros.Add({ "MATERIAL_BLEND", Numbers[(int32)info.BlendMode] });
     options.Macros.Add({ "MATERIAL_SHADING_MODEL", Numbers[(int32)shadingModel] });
     options.Macros.Add({ "MATERIAL_MASKED", Numbers[EnumHasAnyFlags(info.UsageFlags, MaterialUsageFlags::UseMask) ? 1 : 0] });
+    options.Macros.Add({ "MATERIAL_EEVEE_SETTINGS", Numbers[EnumHasAnyFlags(info.FeaturesFlags, MaterialFeaturesFlags::MaterialSettings) ? 1 : 0] });
+    options.Macros.Add({ "MATERIAL_OPAQUE_SHADOWS", Numbers[EnumHasAnyFlags(info.FeaturesFlags, MaterialFeaturesFlags::OpaqueShadows) ? 1 : 0] });
     options.Macros.Add({ "DECAL_BLEND_MODE", Numbers[(int32)info.DecalBlendingMode] });
     options.Macros.Add({ "USE_EMISSIVE", Numbers[EnumHasAnyFlags(info.UsageFlags, MaterialUsageFlags::UseEmissive) ? 1 : 0] });
     options.Macros.Add({ "USE_NORMAL", Numbers[EnumHasAnyFlags(info.UsageFlags, MaterialUsageFlags::UseNormal) ? 1 : 0] });
@@ -593,6 +595,17 @@ BytesContainer Material::LoadSurface(bool createDefaultIfMissing)
         {
             // Get stream with graph data
             const auto data = GetChunk(SHADER_FILE_CHUNK_VISJECT_SURFACE);
+#if COMPILE_WITH_MATERIAL_GRAPH
+            MemoryReadStream graphStream(data->Data.Get(), data->Data.Length());
+            auto* graph = MaterialLayer::Load(GetID(), &graphStream, _shaderHeader.Material.Info, ToString(), true);
+            if (graph && graph->UpgradedOutput)
+            {
+                MemoryWriteStream upgraded(512);
+                if (!graph->Graph.Save(&upgraded, true)) result.Copy(ToSpan(upgraded));
+            }
+            Delete(graph);
+            if (result.IsValid()) return result;
+#endif
             result.Copy(data->Data);
             return result;
         }

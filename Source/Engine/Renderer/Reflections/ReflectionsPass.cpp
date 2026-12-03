@@ -284,7 +284,7 @@ void ReflectionsPass::Render(RenderContext& renderContext, GPUTextureView* light
     // Setup data
     const int32 width = renderContext.Buffers->GetWidth();
     const int32 height = renderContext.Buffers->GetHeight();
-    Data data;
+    Data data = {};
     GBufferPass::SetInputs(renderContext.View, data.GBuffer);
     auto& ssrSettings = renderContext.List->Settings.ScreenSpaceReflections;
     data.SSRTexelSize = Float2(1.0f / (float)RenderTools::GetResolution(width, ssrSettings.ResolvePassResolution), 1.0f / (float)RenderTools::GetResolution(height, ssrSettings.ResolvePassResolution));

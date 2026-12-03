@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "./Flax/Common.hlsl"
+#include "./Flax/GI/GIStorage.hlsl"
 #include "./Flax/Math/Math.hlsl"
 #include "./Flax/Math/Noise.hlsl"
 #include "./Flax/Utils/GlobalSignDistanceField.hlsl"
@@ -77,6 +78,9 @@ float CombineSDF(float oldSdf, float newSdf)
 
 RWTexture3D<snorm float> GlobalSDFTex : register(u0);
 StructuredBuffer<ObjectRasterizeData> ObjectsBuffer : register(t0);
+#if !GI_USE_TYPED_UAV_LOADS
+Texture3D<snorm float> ReadOnlyChunk : register(t29);
+#endif
 
 #endif
 
@@ -134,7 +138,11 @@ void CS_RasterizeModel(uint3 DispatchThreadId : SV_DispatchThreadID)
 	voxelCoord.x += CascadeIndex * CascadeResolution;
 	float minDistance = MaxDistance;
 #if READ_SDF
-	minDistance *= GlobalSDFTex[voxelCoord];
+	#if GI_USE_TYPED_UAV_LOADS
+    minDistance *= GlobalSDFTex[voxelCoord];
+#else
+    minDistance *= ReadOnlyChunk[DispatchThreadId];
+#endif
 #endif
     UNROLL_N(GLOBAL_SDF_RASTERIZE_MODEL_MAX_COUNT)
 	for (uint i = 0; i < ObjectsCount; i++)
@@ -163,7 +171,11 @@ void CS_RasterizeHeightfield(uint3 DispatchThreadId : SV_DispatchThreadID)
 	uint3 voxelCoord = ChunkCoord + DispatchThreadId;
 	float3 voxelWorldPos = voxelCoord * CascadeCoordToPosMul + CascadeCoordToPosAdd;
 	voxelCoord.x += CascadeIndex * CascadeResolution;
-	float minDistance = MaxDistance * GlobalSDFTex[voxelCoord];
+	#if GI_USE_TYPED_UAV_LOADS
+    float minDistance = MaxDistance * GlobalSDFTex[voxelCoord];
+#else
+    float minDistance = MaxDistance * ReadOnlyChunk[DispatchThreadId];
+#endif
 	float thickness = -300.0f;
     UNROLL_N(GLOBAL_SDF_RASTERIZE_HEIGHTFIELD_MAX_COUNT)
 	for (uint i = 0; i < ObjectsCount; i++)
@@ -433,4 +445,19 @@ float4 PS_Overdraw(Quad_VS2PS input) : SV_Target
     return float4(diffuse * outline, 1) * GetHeatmap(complexity);
 }
 
+#endif
+
+#ifdef _CS_CopyChunk
+Texture3D<snorm float> SourceSDF : register(t0);
+RWTexture3D<snorm float> OutputChunk : register(u0);
+
+// Copy only the 32^3 voxels an additive rasterization dispatch will read.
+META_CS(true, FEATURE_LEVEL_SM5)
+[numthreads(GLOBAL_SDF_RASTERIZE_GROUP_SIZE, GLOBAL_SDF_RASTERIZE_GROUP_SIZE, GLOBAL_SDF_RASTERIZE_GROUP_SIZE)]
+void CS_CopyChunk(uint3 threadId : SV_DispatchThreadID)
+{
+    uint3 source = ChunkCoord + threadId;
+    source.x += CascadeIndex * CascadeResolution;
+    OutputChunk[threadId] = SourceSDF[source];
+}
 #endif

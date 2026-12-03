@@ -15,6 +15,7 @@
 #include "Engine/Graphics/Shaders/GPUShader.h"
 #include "Engine/Graphics/Textures/GPUTexture.h"
 #include "Engine/Graphics/RenderBuffers.h"
+#include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/Renderer/DrawCall.h"
 #include "Engine/Renderer/RenderList.h"
@@ -118,7 +119,7 @@ void MaterialComplexityMaterialShader::DebugOverrideDrawCallsMaterial(RenderCont
         DebugOverrideDrawCallsMaterial(e.DrawCall, isReady);
 }
 
-void MaterialComplexityMaterialShader::Draw(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer)
+void MaterialComplexityMaterialShader::Draw(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer, GPUTextureView* output)
 {
     // Draw decals into Light buffer to include them into complexity drawing
     auto& decals = renderContext.List->Decals;
@@ -164,10 +165,20 @@ void MaterialComplexityMaterialShader::Draw(RenderContext& renderContext, GPUCon
         renderContext.List->ExecuteDrawCalls(renderContext, forwardList);
     }
 
+    auto* source = lightBuffer;
+    GPUTexture* copy = nullptr;
+    if (output && output == lightBuffer)
+    {
+        context->ResetRenderTarget(); context->ResetSR();
+        copy = RenderTargetPool::Get(static_cast<GPUTexture*>(lightBuffer->GetParent())->GetDescription());
+        context->CopyResource(copy, lightBuffer->GetParent());
+        source = copy->View();
+    }
+
     // Draw accumulated complexity into colors gradient
     context->ResetRenderTarget();
-    context->SetRenderTarget(renderContext.Task->GetOutputView());
-    context->SetViewportAndScissors(renderContext.Task->GetOutputViewport());
+    context->SetRenderTarget(output ? output : renderContext.Task->GetOutputView());
+    context->SetViewportAndScissors(output ? renderContext.Buffers->GetViewport() : renderContext.Task->GetOutputViewport());
     if (_shader && _shader->IsLoaded())
     {
         if (!_ps)
@@ -177,12 +188,16 @@ void MaterialComplexityMaterialShader::Draw(RenderContext& renderContext, GPUCon
             psDesc.PS = _shader->GPU->GetPS("PS");
             _ps->Init(psDesc);
         }
-        context->BindSR(0, lightBuffer);
+        context->BindSR(0, source);
         context->SetState(_ps);
         context->DrawFullscreenTriangle();
+        context->ResetRenderTarget(); context->ResetSR();
+        if (copy) RenderTargetPool::Release(copy);
         return;
     }
-    context->Draw(lightBuffer);
+    context->Draw(source);
+    context->ResetRenderTarget(); context->ResetSR();
+    if (copy) RenderTargetPool::Release(copy);
 }
 
 void MaterialComplexityMaterialShader::DebugOverrideDrawCallsMaterial(DrawCall& drawCall, const bool isReady[ARRAY_COUNT(_wrappers) + 1])

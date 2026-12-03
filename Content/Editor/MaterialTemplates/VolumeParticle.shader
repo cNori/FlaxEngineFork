@@ -200,6 +200,8 @@ Material GetMaterialPS(MaterialInput input)
 @4
 }
 
+Material GetMaterialVolumePS(MaterialInput input);
+
 // Pixel Shader function for Volumetric Fog material injection (local fog)
 META_PS(true, FEATURE_LEVEL_SM5)
 void PS_VolumetricFog(Quad_GS2PS input, out float4 VBufferA : SV_Target0, out float4 VBufferB : SV_Target1)
@@ -224,7 +226,7 @@ void PS_VolumetricFog(Quad_GS2PS input, out float4 VBufferA : SV_Target0, out fl
 	materialInput.InstanceOrigin = ToMatrix4x4(WorldMatrix)[3].xyz;
 	materialInput.InstanceParams = PerInstanceRandom;
 	materialInput.SvPosition = clipPos;
-	Material material = GetMaterialPS(materialInput);
+	Material material = GetMaterialVolumePS(materialInput);
 
 	// Compute fog properties
 	material.Opacity *= material.Mask;

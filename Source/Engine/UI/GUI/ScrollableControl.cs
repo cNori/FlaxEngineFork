@@ -45,6 +45,14 @@ namespace FlaxEngine.GUI
         {
             // Draw all visible child controls
             bool hasViewOffset = !_viewOffset.IsZero;
+            bool cull = CullChildren;
+            Rectangle clipping = default;
+            Matrix3x3 global = default;
+            if (cull)
+            {
+                Render2D.PeekClip(out clipping);
+                Render2D.PeekTransform(out global);
+            }
             for (int i = 0; i < _children.Count; i++)
             {
                 var child = _children[i];
@@ -58,11 +66,27 @@ namespace FlaxEngine.GUI
                         transform.M32 += _viewOffset.Y;
                     }
 
+                    if (cull)
+                    {
+                        Matrix3x3.Multiply(ref transform, ref global, out var world);
+                        // Include both axes so rotated and negatively scaled controls remain conservative.
+                        float wx = child.Width * world.M11, hx = child.Height * world.M21;
+                        float wy = child.Width * world.M12, hy = child.Height * world.M22;
+                        var bounds = new Rectangle(world.M31 + Mathf.Min(0, wx) + Mathf.Min(0, hx), world.M32 + Mathf.Min(0, wy) + Mathf.Min(0, hy), Mathf.Abs(wx) + Mathf.Abs(hx), Mathf.Abs(wy) + Mathf.Abs(hy));
+                        if (!ShouldDrawChild(child, ref bounds, ref clipping))
+                            continue;
+                    }
                     Render2D.PushTransform(ref transform);
                     child.Draw();
                     Render2D.PopTransform();
                 }
             }
+        }
+
+        /// <summary>Tests a child's screen-space bounds against the current draw clip.</summary>
+        protected virtual bool ShouldDrawChild(Control child, ref Rectangle bounds, ref Rectangle clipping)
+        {
+            return clipping.Intersects(ref bounds);
         }
 
         /// <inheritdoc />

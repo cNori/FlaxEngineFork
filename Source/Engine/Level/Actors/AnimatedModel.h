@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "ModelInstanceActor.h"
 #include "Engine/Content/Assets/SkinnedModel.h"
@@ -14,6 +15,13 @@ API_CLASS(Attributes="ActorContextMenu(\"New/Animation/Animated Model\"), ActorT
 class FLAXENGINE_API AnimatedModel : public ModelInstanceActor, IAssetReference
 {
     DECLARE_SCENE_OBJECT(AnimatedModel);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+
     friend class AnimationsSystem;
 
     /// <summary>

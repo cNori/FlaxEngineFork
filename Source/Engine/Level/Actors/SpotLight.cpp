@@ -1,8 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "SpotLight.h"
-#include "Engine/Graphics/RendererV2/RenderCollectionContext.h"
-#include "Engine/Graphics/RendererV2/RenderCompositor.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/LightEmissionRenderer.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Content/Deprecated.h"
 #include "Engine/Content/Assets/IESProfile.h"
 #include "Engine/Graphics/RenderView.h"
@@ -31,6 +32,11 @@ SpotLight::SpotLight(const SpawnParams& params)
     const float boundsRadius = Math::Sqrt(1.25f * _radius * _radius - _radius * _radius * _cosOuterCone);
     _sphere = BoundingSphere(GetPosition() + 0.5f * GetForward() * _radius, boundsRadius);
     BoundingBox::FromSphere(_sphere, _box);
+}
+
+void SpotLight::RefreshLightShader()
+{
+    LightEmissionRenderer::Invalidate(LightShader.Get());
 }
 
 float SpotLight::ComputeBrightness() const
@@ -130,15 +136,13 @@ void SpotLight::OnTransformChanged()
     UpdateBounds();
 }
 
-void SpotLight::Collect(RenderCollectionContext& context)
-{
-    if (context.Compositor)
-        context.Compositor->SubmitLight(context.Pipeline, this);
-}
-
 void SpotLight::Draw(RenderContextBatch& renderContextBatch)
 {
-    const RenderContext& renderContext = renderContextBatch.GetMainContext();
+    CollectLightData(renderContextBatch.GetMainContext());
+}
+
+void SpotLight::CollectLightData(RenderContext& renderContext)
+{
     float brightness = ComputeBrightness();
     AdjustBrightness(renderContext.View, brightness);
     Float3 position;
@@ -178,6 +182,13 @@ void SpotLight::Draw(RenderContextBatch& renderContextBatch)
         data.ContactShadowsLength = ContactShadowsLength;
         data.IndirectLightingIntensity = IndirectLightingIntensity;
         data.IESTexture = IESTexture ? IESTexture->GetTexture() : nullptr;
+        data.EmissionMaterial = LightShader.Get();
+        data.EmissionColor = Color.ToFloat3();
+        data.EmissionPower = ComputeBrightness() * Color.A;
+        data.EmissionPosition = (Float3)GetPosition();
+        data.EmissionScale = brightness * Color.A / Math::Max(data.EmissionPower, ZeroTolerance);
+        Float3::Transform(Float3::Right, GetOrientation(), data.EmissionRight);
+        Float3::Transform(Float3::Up, GetOrientation(), data.EmissionUp);
         Float3::Transform(Float3::Up, GetOrientation(), data.UpVector);
         data.OuterConeAngle = outerConeAngle;
         data.StaticFlags = GetStaticFlags();
@@ -278,6 +289,7 @@ void SpotLight::Serialize(SerializeStream& stream, const void* otherObj)
     SERIALIZE_MEMBER(OuterAngle, _outerConeAngle);
     SERIALIZE_MEMBER(InnerAngle, _innerConeAngle);
     SERIALIZE(IESTexture);
+    SERIALIZE(LightShader);
     SERIALIZE(SourceRadius);
     SERIALIZE(FallOffExponent);
     SERIALIZE(UseInverseSquaredFalloff);
@@ -294,6 +306,7 @@ void SpotLight::Deserialize(DeserializeStream& stream, ISerializeModifier* modif
     DESERIALIZE_MEMBER(OuterAngle, _outerConeAngle);
     DESERIALIZE_MEMBER(InnerAngle, _innerConeAngle);
     DESERIALIZE(IESTexture);
+    DESERIALIZE(LightShader);
     DESERIALIZE(SourceRadius);
     DESERIALIZE(FallOffExponent);
     DESERIALIZE(UseInverseSquaredFalloff);
@@ -312,4 +325,31 @@ void SpotLight::Deserialize(DeserializeStream& stream, ISerializeModifier* modif
 bool SpotLight::IntersectsItself(const Ray& ray, Real& distance, Vector3& normal)
 {
     return CollisionsHelper::RayIntersectsSphere(ray, _sphere, distance, normal);
+}
+
+SpotLight::~SpotLight()
+{
+    Renderer::PipelineChanged.Unbind<SpotLight, &SpotLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
+}
+void SpotLight::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineLightProxy(this) : nullptr);
+}
+void SpotLight::Initialize()
+{
+    LightWithShadow::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<SpotLight, &SpotLight::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void SpotLight::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<SpotLight, &SpotLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    LightWithShadow::OnDeleteObject();
 }

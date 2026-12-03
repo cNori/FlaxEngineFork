@@ -62,6 +62,8 @@ struct VolumetricFogOptions
     Color Emissive;
     float ExtinctionScale;
     float Distance;
+    float ScatteringIntensity = 0;
+    float ScatteringDistance = 100;
     Float4 FogParameters;
 
     bool UseVolumetricFog() const
@@ -148,6 +150,9 @@ struct DrawCall
     /// The amount of instances of the geometry to draw. Set to 0 if use indirect draw arguments buffer.
     /// </summary>
     int32 InstanceCount;
+
+    /// <summary>Optional current-frame geometry visibility predicate; zero is conservative visibility.</summary>
+    uint64 OcclusionQuery;
 
     enum class SkinningMode
     {
@@ -241,6 +246,10 @@ struct DrawCall
                 Float3 Position;
                 float Radius;
                 int32 ParticleIndex;
+                Float3 MaterialPosition;
+                Float4 MaterialRotation;
+                Float3 MaterialScale;
+                uint32 HasMaterialTransform;
             } VolumetricFog;
         } Particle;
 

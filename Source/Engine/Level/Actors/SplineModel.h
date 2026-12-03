@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "ModelInstanceActor.h"
 #include "Engine/Content/Assets/Model.h"
@@ -13,6 +14,14 @@ class Spline;
 API_CLASS() class FLAXENGINE_API SplineModel : public ModelInstanceActor
 {
     DECLARE_SCENE_OBJECT(SplineModel);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     struct Instance
     {

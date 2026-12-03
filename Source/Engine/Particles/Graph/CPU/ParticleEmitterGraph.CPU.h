@@ -32,6 +32,8 @@ class ParticleEmitterGraphCPUExecutor;
 
 class ParticleEmitterGraphCPUBox : public VisjectGraphBox
 {
+public:
+    using VisjectGraphBox::VisjectGraphBox;
 };
 
 class ParticleEmitterGraphCPUNode : public ParticleEmitterGraphNode<VisjectGraphNode<ParticleEmitterGraphCPUBox>>
@@ -127,7 +129,7 @@ struct ParticleEmitterGraphCPUContext
 /// <summary>
 /// The Particle Emitter Graph simulation on a CPU.
 /// </summary>
-class ParticleEmitterGraphCPUExecutor : public VisjectExecutor
+class FLAXENGINE_API ParticleEmitterGraphCPUExecutor : public VisjectExecutor
 {
 private:
     ParticleEmitterGraphCPU& _graph;

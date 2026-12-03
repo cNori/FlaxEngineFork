@@ -749,6 +749,17 @@ namespace FlaxEditor.Viewport
         }
 
         /// <inheritdoc />
+        protected override void OnPipelineDebugDraw(GPUContext context, ref RenderContext view, RenderPipelineDebugDrawCategory category)
+        {
+            if (category != RenderPipelineDebugDrawCategory.General)
+            {
+                _debugDrawData.DrawActorsForPipeline(category, false);
+                return;
+            }
+            base.OnPipelineDebugDraw(context, ref view, RenderPipelineDebugDrawCategory.General);
+        }
+
+        /// <inheritdoc />
         protected override void OnDebugDraw(GPUContext context, ref RenderContext renderContext)
         {
             base.OnDebugDraw(context, ref renderContext);
@@ -761,7 +772,8 @@ namespace FlaxEditor.Viewport
                 if (selectedParents[i].IsActiveInHierarchy)
                     selectedParents[i].OnDebugDraw(_debugDrawData);
             }
-            _debugDrawData.DrawActors();
+            if (Renderer.GetPipeline() != null) _debugDrawData.DrawActorsForPipeline(RenderPipelineDebugDrawCategory.General, false);
+            else _debugDrawData.DrawActors();
 
             // Debug draw all actors in prefab and collect actors
             var view = Task.View;
@@ -784,8 +796,8 @@ namespace FlaxEditor.Viewport
                     DebugDraw.DrawDebugPhysics(actor, renderContext.View);
             }
 
-            // Draw lights debug
-            if ((view.Flags & ViewFlags.LightsDebug) != 0)
+            // V2 draws light diagnostics in independent DebugDrawStage light categories.
+            if (Renderer.GetPipeline() == null && (view.Flags & ViewFlags.LightsDebug) != 0)
             {
                 foreach (var actor in _debugDrawActors)
                 {

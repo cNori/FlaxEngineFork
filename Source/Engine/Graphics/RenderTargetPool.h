@@ -30,6 +30,10 @@ public:
     /// </summary>
     /// <param name="rt">The reference to temporary target to release.</param>
     API_FUNCTION() static void Release(GPUTexture* rt);
+
+    /// <summary>Releases a temporary target with a bounded unused-cache lifetime, in frames.</summary>
+    /// <remarks>Useful for large dynamically sized volume targets. Occupied targets are never evicted.</remarks>
+    static void Release(GPUTexture* rt, uint32 cacheFrames);
 };
 
 // Utility to set name to the pooled render target (compiled-put in Release builds)

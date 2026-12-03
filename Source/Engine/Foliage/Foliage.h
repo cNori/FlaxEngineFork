@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "Config.h"
 #include "FoliageInstance.h"
@@ -17,6 +18,15 @@
 API_CLASS() class FLAXENGINE_API Foliage final : public Actor
 {
     DECLARE_SCENE_OBJECT(Foliage);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    uint64 _pipelineGeometryVersion = 1;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     bool _disableFoliageTypeEvents;
     int32 _sceneRenderingKey = -1;
@@ -131,6 +141,7 @@ public:
     /// Rebuilds the foliage clusters used as internal acceleration structures (quad tree).
     /// </summary>
     API_FUNCTION() void RebuildClusters();
+    uint64 GetPipelineGeometryVersion() const { return _pipelineGeometryVersion; }
 
     /// <summary>
     /// Updates the cull distance for all foliage instances and for created clusters.
@@ -241,6 +252,8 @@ private:
 public:
     // [Actor]
     void Draw(RenderContextBatch& renderContextBatch) override;
+    /// <summary>Submits one registered foliage surface without using the legacy surface-atlas singleton.</summary>
+    void DrawInstanceForPipeline(int32 index, RenderContext& context);
     bool IntersectsItself(const Ray& ray, Real& distance, Vector3& normal) override;
     void Serialize(SerializeStream& stream, const void* otherObj) override;
     void Deserialize(DeserializeStream& stream, ISerializeModifier* modifier) override;

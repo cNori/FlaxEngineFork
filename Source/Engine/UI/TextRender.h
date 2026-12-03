@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "Engine/Level/Actor.h"
 #include "Engine/Render2D/TextLayoutOptions.h"
@@ -22,6 +23,14 @@ API_CLASS(Attributes="ActorContextMenu(\"New/UI/Text Render\"), ActorToolbox(\"V
 class FLAXENGINE_API TextRender : public Actor
 {
     DECLARE_SCENE_OBJECT(TextRender);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     struct DrawChunk
     {

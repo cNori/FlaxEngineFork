@@ -3,17 +3,29 @@
 #pragma once
 
 #include "Light.h"
-#include "Engine/Graphics/RendererV2/ILightData.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 #include "Engine/Content/Assets/IESProfile.h"
+#include "Engine/Content/Assets/MaterialBase.h"
 #include "Engine/Content/AssetReference.h"
 
 /// <summary>
 /// Point light emits light from point in all directions.
 /// </summary>
 API_CLASS(Attributes="ActorContextMenu(\"New/Lights/Point Light\"), ActorToolbox(\"Lights\")")
-class FLAXENGINE_API PointLight : public LightWithShadow, public ILightData
+class FLAXENGINE_API PointLight : public LightWithShadow
 {
     DECLARE_SCENE_OBJECT(PointLight);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    ~PointLight();
+    void Initialize() override;
+    void OnDeleteObject() override;
+    /// <summary>Appends Flax light data for a registered V2 proxy without scene collection.</summary>
+    void CollectLightData(RenderContext& renderContext);
+
 private:
     Float3 _direction;
     float _radius;
@@ -48,6 +60,13 @@ public:
     /// </summary>
     API_FIELD(Attributes="EditorOrder(211), DefaultValue(null), EditorDisplay(\"IES Profile\", \"IES Texture\")")
     AssetReference<IESProfile> IESTexture;
+
+    /// <summary>Optional emission material ending in Light Output. Its cached RGB directional profile multiplies light colour, brightness and IES.</summary>
+    API_FIELD(Attributes="EditorOrder(210), DefaultValue(null), EditorDisplay(\"Light Shader\")")
+    AssetReference<MaterialBase> LightShader;
+
+    /// <summary>Requests a new directional bake on the next render. Use after changing external GPU-buffer or procedural texture contents.</summary>
+    API_FUNCTION() void RefreshLightShader();
 
     /// <summary>
     /// Enable/disable using light brightness from IES profile
@@ -93,16 +112,6 @@ private:
 public:
     // [LightWithShadow]
     void Draw(RenderContextBatch& renderContextBatch) override;
-    void Collect(RenderCollectionContext& context) override;
-
-    ::Color GetILD_Color() const override { return Color; }
-    float GetILD_Intensity() const override { return ComputeBrightness(); }
-    bool GetILD_InverseSquaredFalloff() const override { return UseInverseSquaredFalloff; }
-    float GetILD_FalloffExponent() const override { return FallOffExponent; }
-    bool GetILD_CastShadows() const override { return EnumHasAnyFlags(ShadowsMode, ShadowsCastingMode::DynamicOnly); }
-    float GetILD_ShadowStrength() const override { return ShadowsStrength; }
-    Vector3 GetILD_WorldPosition() const override { return GetPosition(); }
-    float GetILD_Range() const override { return GetScaledRadius(); }
 #if USE_EDITOR
     void OnDebugDraw() override;
     void OnDebugDrawSelected() override;

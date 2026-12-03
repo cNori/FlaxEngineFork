@@ -96,3 +96,35 @@ float4 PS_CombinePass(Quad_VS2PS input) : SV_Target0
 
 	return float4(reflections, 0);
 }
+
+// Independent viewport buffer inspection.
+META_PS(true, FEATURE_LEVEL_ES2)
+float4 PS_DebugReflection(Quad_VS2PS input) : SV_Target0
+{
+	// Sample GBuffer
+	GBufferData gBufferData = GetGBufferData();
+	GBufferSample gBuffer = SampleGBuffer(gBufferData, input.TexCoord);
+
+	// Check if cannot light pixel
+	BRANCH
+	if (gBuffer.ShadingModel == SHADING_MODEL_UNLIT)
+	{
+		return 0;
+	}
+
+	// Sample reflections buffer
+	float3 reflections = SAMPLE_RT(Reflections, input.TexCoord).rgb;
+
+    // Blend with Screen Space Reflections
+    float4 ssr = SSR.SampleLevel(SamplerLinearClamp, input.TexCoord, 0);
+#if SSR_MIX_BLUR
+    ssr += SSR.SampleLevel(SamplerLinearClamp, input.TexCoord + float2(0, SSRTexelSize.y), 0);
+    ssr += SSR.SampleLevel(SamplerLinearClamp, input.TexCoord - float2(0, SSRTexelSize.y), 0);
+    ssr += SSR.SampleLevel(SamplerLinearClamp, input.TexCoord + float2(SSRTexelSize.x, 0), 0);
+    ssr += SSR.SampleLevel(SamplerLinearClamp, input.TexCoord - float2(SSRTexelSize.x, 0), 0);
+    ssr *= (1.0f / 5.0f);
+#endif
+    reflections = lerp(reflections, ssr.rgb, saturate(ssr.a));
+
+	return float4(reflections, 1);
+}

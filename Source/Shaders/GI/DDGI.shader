@@ -14,6 +14,7 @@
 //#define GLOBAL_SDF_SAMPLER SamplerPointClamp
 
 #include "./Flax/Common.hlsl"
+#include "./Flax/GI/GIStorage.hlsl"
 #include "./Flax/GBufferCommon.hlsl"
 #include "./Flax/Math/Math.hlsl"
 #include "./Flax/Math/Noise.hlsl"
@@ -98,6 +99,19 @@ uint GetProbeRaysCount(DDGIData data, float probeAttention)
     return DDGI_TRACE_RAYS_MIN + (uint)max(probeAttention * (float)(data.RaysCount - DDGI_TRACE_RAYS_MIN), 0.0f);
 }
 
+#if defined(_CS_Classify) || defined(_CS_UpdateInactiveProbes)
+#if GI_USE_TYPED_UAV_LOADS
+#define LOAD_PROBE_DATA(p) RWProbesData[p]
+#else
+#ifdef _CS_Classify
+Texture2D<snorm float4> ReadOnlyProbesData : register(t2);
+#else
+Texture2D<snorm float4> ReadOnlyProbesData : register(t0);
+#endif
+#define LOAD_PROBE_DATA(p) ReadOnlyProbesData[p]
+#endif
+#endif
+
 #ifdef _CS_Classify
 
 RWTexture2D<snorm float4> RWProbesData : register(u0);
@@ -171,7 +185,7 @@ void CS_Classify(uint3 DispatchThreadId : SV_DispatchThreadID)
     }
 
     // Load probe state and position
-    float4 probeData = RWProbesData[probeDataCoords];
+    float4 probeData = LOAD_PROBE_DATA(probeDataCoords);
     float probeAttention = DecodeDDGIProbeAttention(probeData);
     uint probeState = DecodeDDGIProbeState(probeData);
     uint probeStateOld = probeState;
@@ -405,7 +419,7 @@ void CheckNearbyProbe(inout uint3 fallbackCoords, inout uint probeState, inout f
 {
     uint3 nearbyCoords = (uint3)clamp(((int3)probeCoords + offset), int3(0, 0, 0), probeCoordsEnd);
     uint nearbyIndex = GetDDGIScrollingProbeIndex(DDGI, CascadeIndex, nearbyCoords);
-    float4 nearbyData = RWProbesData[GetDDGIProbeTexelCoords(DDGI, CascadeIndex, nearbyIndex)];
+    float4 nearbyData = LOAD_PROBE_DATA(GetDDGIProbeTexelCoords(DDGI, CascadeIndex, nearbyIndex));
     float nearbyDist = distance((float3)nearbyCoords, (float3)probeCoords);
     if (DecodeDDGIProbeState(nearbyData) != DDGI_PROBE_STATE_INACTIVE && nearbyDist < minDistance)
     {
@@ -439,7 +453,7 @@ void CS_UpdateInactiveProbes(uint3 DispatchThreadId : SV_DispatchThreadID)
     uint3 probeCoords = GetDDGIProbeCoords(DDGI, probeIndex);
     probeIndex = GetDDGIScrollingProbeIndex(DDGI, CascadeIndex, probeCoords);
     int2 probeDataCoords = GetDDGIProbeTexelCoords(DDGI, CascadeIndex, probeIndex);
-    float4 probeData = RWProbesData[probeDataCoords];
+    float4 probeData = LOAD_PROBE_DATA(probeDataCoords);
     uint probeState = DecodeDDGIProbeState(probeData);
     BRANCH
     if (probeState == DDGI_PROBE_STATE_INACTIVE)
@@ -701,6 +715,11 @@ groupshared float3 CachedProbesTraceDirection[DDGI_TRACE_RAYS_LIMIT];
 
 RWTexture2D<float4> RWOutput : register(u0);
 RWTexture2D<snorm float4> ProbesData : register(u1);
+#if !GI_USE_TYPED_UAV_LOADS
+Texture2D<float4> PreviousOutput : register(t0);
+Texture2D<snorm float4> ReadOnlyProbesData : register(t3);
+groupshared float4 UpdatedProbe[DDGI_PROBE_RESOLUTION * DDGI_PROBE_RESOLUTION];
+#endif
 #if DDGI_PROBE_UPDATE_IRRADIANCE && DDGI_DEBUG_INSTABILITY
 RWTexture2D<float> RWOutputInstability : register(u2);
 #endif
@@ -724,7 +743,11 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
 
     // Load probe data
     int2 probeDataCoords = GetDDGIProbeTexelCoords(DDGI, CascadeIndex, probeIndex);
+#if GI_USE_TYPED_UAV_LOADS
     float4 probeData = ProbesData[probeDataCoords];
+#else
+    float4 probeData = ReadOnlyProbesData[probeDataCoords];
+#endif
     float probeAttention = DecodeDDGIProbeAttention(probeData);
     uint probeState = DecodeDDGIProbeState(probeData);
     uint probeRaysCount = GetProbeRaysCount(DDGI, probeAttention);
@@ -815,17 +838,22 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
 
     // Load current probe value
     uint2 outputCoords = GetDDGIProbeTexelCoords(DDGI, CascadeIndex, probeIndex) * (DDGI_PROBE_RESOLUTION + 2) + 1 + GroupThreadId.xy;
+#if GI_USE_TYPED_UAV_LOADS
     float3 previous = RWOutput[outputCoords].rgb;
+#else
+    float3 previous = PreviousOutput[outputCoords].rgb;
+#endif
     bool wasActivated = probeState == DDGI_PROBE_STATE_ACTIVATED || ResetBlend;
     if (wasActivated)
         previous = result.rgb;
 
 #if DDGI_PROBE_UPDATE_IRRADIANCE
+    // Cleared history can have zero luminance or zero color channels.
     // Calculate instability of the irradiance
     float previousLuma = Luminance(previous.rgb);
     float resultLuma = Luminance(result.rgb);
-    float instability = abs(previousLuma - resultLuma) / previousLuma; // Percentage change in luminance of irradiance
-    instability = max(instability, Max3(abs(result.rgb - previous) / previous)); // Percentage of color delta change of irradiance
+    float instability = abs(previousLuma - resultLuma) / max(abs(previousLuma), 1e-4f); // Percentage change in luminance of irradiance
+    instability = max(instability, Max3(abs(result.rgb - previous) / max(abs(previous), 1e-4f))); // Percentage of color delta change of irradiance
     //instability *= saturate(result.a); // Reduce instability in areas with a small ray-coverage
     //instability = pow(instability, 1.2f); // Increase contrast
     instability *= 2.0f; // Make it stronger on scene changes
@@ -855,7 +883,7 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
     //historyWeight = 0.0f; // Debug no-blend
 #if DDGI_PROBE_UPDATE_DEPTH
     // Reduce blending when the distance changes too much to avoid ghosting artifacts
-    float instability = abs(previous.x - result.x) / previous.x;
+    float instability = abs(previous.x - result.x) / max(abs(previous.x), 1e-4f);
     if (instability > 0.5f) historyWeight *= 0.5f;
 #endif
     if (wasActivated)
@@ -887,6 +915,9 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
 #endif
 
     RWOutput[outputCoords] = result;
+#if !GI_USE_TYPED_UAV_LOADS
+    UpdatedProbe[GroupIndex] = result;
+#endif
 #ifdef BorderOffsetsSize
     GroupMemoryBarrierWithGroupSync();
 #endif
@@ -925,7 +956,12 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
 	for (uint borderIndex = GroupIndex; borderIndex < BorderOffsetsSize; borderIndex += DDGI_PROBE_RESOLUTION * DDGI_PROBE_RESOLUTION)
 	{
         uint4 borderOffsets = BorderOffsets[borderIndex];
-		RWOutputInstability[baseCoords + borderOffsets.zw] = RWOutputInstability[baseCoords + borderOffsets.xy];
+#if GI_USE_TYPED_UAV_LOADS
+        RWOutputInstability[baseCoords + borderOffsets.zw] = RWOutputInstability[baseCoords + borderOffsets.xy];
+#else
+        uint2 source = borderOffsets.xy - 1;
+        RWOutputInstability[baseCoords + borderOffsets.zw] = OutputInstability[source.y * DDGI_PROBE_RESOLUTION + source.x];
+#endif
 	}
 #endif
 #endif
@@ -935,7 +971,12 @@ void CS_UpdateProbes(uint3 GroupThreadId : SV_GroupThreadID, uint3 GroupId : SV_
 	for (uint borderIndex = GroupIndex; borderIndex < BorderOffsetsSize; borderIndex += DDGI_PROBE_RESOLUTION * DDGI_PROBE_RESOLUTION)
 	{
         uint4 borderOffsets = BorderOffsets[borderIndex];
-		RWOutput[baseCoords + borderOffsets.zw] = RWOutput[baseCoords + borderOffsets.xy];
+#if GI_USE_TYPED_UAV_LOADS
+        RWOutput[baseCoords + borderOffsets.zw] = RWOutput[baseCoords + borderOffsets.xy];
+#else
+        uint2 source = borderOffsets.xy - 1;
+        RWOutput[baseCoords + borderOffsets.zw] = UpdatedProbe[source.y * DDGI_PROBE_RESOLUTION + source.x];
+#endif
 	}
 #else
     bool isEdgeX = GroupThreadId.x == 0 || GroupThreadId.x == DDGI_PROBE_RESOLUTION - 1;

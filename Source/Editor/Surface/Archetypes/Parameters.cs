@@ -543,7 +543,7 @@ namespace FlaxEditor.Surface.Archetypes
             private void UpdateTitle()
             {
                 var selected = GetSelected();
-                Title = selected != null ? "Get " + selected.Name : "Get Parameter";
+                Title = Archetype.Title == "Attribute" ? (selected != null ? "Attribute: " + selected.Name : "Attribute") : (selected != null ? "Get " + selected.Name : "Get Parameter");
                 if (_combobox != null)
                 {
                     ResizeAuto();

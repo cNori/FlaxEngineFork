@@ -49,6 +49,30 @@ namespace FlaxEditor.Surface
         [NoSerialize, HideInEditor]
         public readonly SurfaceMeta Meta = new SurfaceMeta();
 
+        /// <summary>The GPU buffer record declaration serialized with this parameter.</summary>
+        [NoSerialize, HideInEditor]
+        public string BufferLayoutJson
+        {
+            get
+            {
+                var data=Meta.GetEntry(SurfaceMeta.GPUBufferLayoutMetaTypeID).Data;
+                return data==null?null:System.Text.Encoding.UTF8.GetString(data);
+            }
+            set
+            {
+                if(string.IsNullOrEmpty(value))Meta.RemoveEntry(SurfaceMeta.GPUBufferLayoutMetaTypeID);
+                else Meta.AddEntry(SurfaceMeta.GPUBufferLayoutMetaTypeID,System.Text.Encoding.UTF8.GetBytes(value));
+            }
+        }
+
+        /// <summary>Structured record type for a GPUBuffer parameter.</summary>
+        [NoSerialize, HideInEditor]
+        public GPUBufferLayout BufferLayout
+        {
+            get => Archetypes.ShaderBufferNodes.Parse(BufferLayoutJson ?? Archetypes.ShaderBufferNodes.DefaultLayout);
+            set => BufferLayoutJson=Archetypes.ShaderBufferNodes.Serialize(value);
+        }
+
         /// <inheritdoc />
         public override string ToString()
         {

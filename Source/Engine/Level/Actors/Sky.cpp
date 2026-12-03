@@ -1,6 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Sky.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "DirectionalLight.h"
 #include "Engine/Core/Math/Color.h"
 #include "Engine/Content/Content.h"
@@ -49,6 +51,8 @@ Sky::Sky(const SpawnParams& params)
 
 Sky::~Sky()
 {
+    Renderer::PipelineChanged.Unbind<Sky, &Sky::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
     SAFE_DELETE_GPU_RESOURCE(_psSky);
 }
 
@@ -232,4 +236,26 @@ void Sky::OnTransformChanged()
 
     _box = BoundingBox(_transform.Translation);
     _sphere = BoundingSphere(_transform.Translation, 0.0f);
+}
+
+void Sky::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineSkyProxy(this) : nullptr);
+}
+void Sky::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Sky, &Sky::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void Sky::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Sky, &Sky::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
 }

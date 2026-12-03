@@ -42,6 +42,8 @@ struct GPUQueryDataDX11
     ID3D11Query* DisjointQuery = nullptr;
     uint64 Result = 0;
     uint16 TTL = 0;
+    uint32 Generation = 0;
+    bool Discarded = false;
     enum States : uint16 { Ready, Begin, End, Finished } State = Ready;
     GPUQueryType Type = GPUQueryType::MAX;
 
@@ -159,6 +161,7 @@ public:
     void WaitForGPU() override;
     void DrawEnd() override;
     bool GetQueryResult(uint64 queryID, uint64& result, bool wait = false) override;
+    void DiscardQuery(uint64 queryID) override;
     GPUTexture* CreateTexture(const StringView& name) override;
     GPUShader* CreateShader(const StringView& name) override;
     GPUPipelineState* CreatePipelineState() override;

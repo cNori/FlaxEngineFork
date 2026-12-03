@@ -670,6 +670,18 @@ VertexOutput VS_Ribbon(RibbonInput input, uint vertexIndex : SV_VertexID)
 META_PS(true, FEATURE_LEVEL_ES2)
 void PS_Depth(PixelInput input)
 {
+#if MATERIAL_EEVEE_SETTINGS
+    if (ViewPadding0 > 0.5)
+    {
+#if !MATERIAL_OPAQUE_SHADOWS
+        MaterialInput shadowInput = GetMaterialInput(input);
+        Material shadowMaterial = GetMaterialPS(shadowInput);
+        clip(shadowMaterial.Mask * shadowMaterial.Opacity - MaterialDitherThreshold(input.Position.xy, shadowInput.WorldPosition));
+#endif
+        return;
+    }
+#endif
+
 	// Get material parameters
 	MaterialInput materialInput = GetMaterialInput(input);
 	Material material = GetMaterialPS(materialInput);

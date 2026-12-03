@@ -5,6 +5,9 @@
 #include "Engine/Scripting/ScriptingType.h"
 #include "PostProcessSettings.h"
 #include "Enums.h"
+#include "Engine/Content/JsonAssetReference.h"
+
+class VolumeProfile;
 
 /// <summary>
 /// Graphics device manager that creates, manages and releases graphics device and related objects.
@@ -37,6 +40,12 @@ public:
     /// Volumetric Fog quality setting. Available values are: Low, Medium, High, Ultra (or 0, 1, 2, 3).
     /// </summary>
     API_FIELD() static Quality VolumetricFogQuality;
+
+    /// <summary>Quality of particle volume screen-space and depth sampling. Low, Medium, High or Ultra.</summary>
+    API_FIELD() static Quality ParticleVolumeQuality;
+
+    /// <summary>Number of base ray-march intervals across each material volume AABB. SDF skips empty space within that interval. Range: 1 to 1024.</summary>
+    API_FIELD() static int32 VolumetricRayMarchSamples;
 
     /// <summary>
     /// The shadows filtering quality (sampling). Available values are: Low, Medium, High, Ultra (or 0, 1, 2, 3).
@@ -84,9 +93,21 @@ public:
     API_FIELD() static int32 GlobalSurfaceAtlasResolution;
 
     /// <summary>
-    /// The default Post Process settings. Can be overriden by PostFxVolume on a level locally, per camera or for a whole map.
+    /// Resolved defaults for legacy render consumers. Author image effects through DefaultVolumeProfile.
     /// </summary>
-    API_FIELD() static PostProcessSettings PostProcessSettings;
+    API_FIELD(Attributes="HideInEditor") static PostProcessSettings PostProcessSettings;
+
+    /// <summary>Baseline profile applied before all scene volumes.</summary>
+    API_FIELD() static JsonAssetReference<VolumeProfile> DefaultVolumeProfile;
+
+    /// <summary>Global world-space GI settings. Volumes do not override these.</summary>
+    API_FIELD() static GlobalIlluminationSettings GlobalIllumination;
+    /// <summary>Global AA mode consumed independently of profile effects.</summary>
+    API_FIELD() static AntialiasingMode AntiAliasing;
+    /// <summary>Global reflection fallback source, independent of SSR enablement.</summary>
+    API_FIELD() static ReflectionsMode Reflections;
+    // Neutral image settings and global world/AA settings, before blending profiles.
+    static ::PostProcessSettings GetNeutralPostProcessSettings();
 
     /// <summary>
     /// Enables Gamma color space workflow (instead of Linear). Gamma color space defines colors with an applied a gamma curve (sRGB) so they are perceptually linear.

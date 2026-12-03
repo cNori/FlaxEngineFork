@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "SplineModel.h"
 #include "Spline.h"
@@ -395,7 +397,7 @@ void SplineModel::Draw(RenderContextBatch& renderContextBatch)
         return; // TODO: Spline Model rendering to Global SDF
     if (renderContext.View.Pass == DrawPass::GlobalSurfaceAtlas)
         return; // TODO: Spline Model rendering to Global Surface Atlas
-    auto drawState = renderContext.Buffers->GetGeometryDrawState(&GetScene()->Rendering, _sceneRenderingKey, this);
+    auto drawState = renderContext.Buffers->GetGeometryDrawState(GetScene() ? &GetScene()->Rendering : nullptr, _sceneRenderingKey, this);
     ACTOR_GET_WORLD_MATRIX(this, view, world);
     DrawPass drawModes = DrawModes;
     if (drawState && EnumHasAllFlags(renderContext.View.Flags, ViewFlags::OcclusionCulling) && renderContextBatch.Buffers->OcclusionCulling && !renderContextBatch.Buffers->OcclusionCulling->IsVisible(_box, *drawState))
@@ -550,4 +552,27 @@ void SplineModel::OnActiveInTreeChanged()
     ModelInstanceActor::OnActiveInTreeChanged();
 
     OnSplineUpdated();
+}
+
+void SplineModel::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<SplineModel, &SplineModel::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+void SplineModel::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineSplineModelProxy(this) : nullptr);
+}
+void SplineModel::Initialize()
+{
+    ModelInstanceActor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<SplineModel, &SplineModel::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

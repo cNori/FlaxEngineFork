@@ -80,6 +80,25 @@ Follow the instructions below to compile and run the engine from source.
 * Open workspace with XCode or Visual Studio Code
 * Build and run (configuration `Editor.Mac.Development`)
 
+## Git LFS uploads from a fork
+
+This repository inherits an upstream LFS download URL in `.lfsconfig`. Contributors who cannot upload to that server can configure their own fork as the upload destination, while retaining upstream downloads:
+
+```powershell
+git config --local remote.origin.lfspushurl https://github.com/YOUR-ACCOUNT/YOUR-FORK.git/info/lfs
+git lfs push --dry-run origin HEAD
+```
+
+Use the URL of the repository selected by `git remote get-url origin`. This local setting is not committed and uses your normal GitHub authentication. The dry run does not upload objects or push commits.
+
+## Texture masks and procedural texture baking
+
+The Toolbox includes **Texture Painting** alongside the placement, terrain and existing painting tools. Select a model, choose its material slot and UV channel, then enter the name of a public Texture parameter in that material (for example `Mask`). Select an existing texture or leave it empty for a new mask, and press **Start / change paint target**. Paint with LMB; hold Ctrl to erase. Brush radius is in world centimetres. Channels are independent, with fill, stroke undo/redo and explicit Save/Discard actions.
+
+Painting authors LOD 0 using UVs in the 0–1 tile. Shared or mirrored UVs share texels; other LODs should use compatible UV layouts. Preview changes are local to the selected object and are restored when leaving the tool or serializing the scene. Saving a new mask also creates a material instance for that object; editing an existing mask updates that shared texture asset. Masks use linear RGBA8 data and generated mipmaps.
+
+In the material graph, add **Texture → Texture Baker**. Connect scalar values to R/G/B/A to pack procedural masks such as AO, metallic or roughness. Set a resolution and select **Flat (no UV)**, or select an object and choose UV 0–3. Press **Bake RGBA texture** to select a new output path or replace the assigned texture. The bake evaluates material inputs without scene lighting or tone mapping. Once a target image is assigned, the node's RGBA output samples that baked image. Compilation uses a separate temporary material; the authoring graph remains procedural.
+
 ## Troubleshooting
 
 * `Could not execute because the specified command or file was not found.`
@@ -134,3 +153,33 @@ We welcome any contributions to Flax Engine development through pull requests on
 ## SAST Tools
 
 [PVS-Studio](https://pvs-studio.com/en/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source) - static analyzer for C, C++, C#, and Java code.
+
+### Shader-driven point and spot lights
+
+Select **Light** on the graph's output node and connect **Emission** (or an emission-only Mix/Add Shader graph) to **Surface**, save the material, and assign it to a point or spot light's **Light Shader** field. Light colour and brightness multiply the shader's emitted radiance unless the graph explicitly reads that property through Light Info; it is then applied by the graph once. Attenuation and optional IES remain applied by the lighting pass. V2 deferred lighting, transparent/forward materials, lit shader nodes and volumetric scattering share the same directional profile.
+
+The renderer bakes each unique material or material instance into a shared 256×128 HDR angular texture on the GPU. Light Info can read the source light's Color, Power and world Position directly in Light Output graphs. Such profiles are cached per light, and only changes to properties actually read by the graph invalidate them. Colour and Power use Flax light units; Position uses world centimetres. Unbound material previews use a white light with Power 1 at the origin. Unchanged profiles reuse the texture; parameter edits, shader/base-material reloads and referenced asset reloads invalidate it. Unused profiles expire after 120 frames. Texture Coordinate **UV** spans the full sphere (U: azimuth, V: polar angle). Geometry Position is the unit outgoing direction in light-local coordinates; Normal points back toward the source. Rotating a light rotates the distribution without rebaking it.
+
+This is a cached angular emission shader: time is fixed at zero during baking, and scene lighting/BRDF closures are not valid light outputs. For externally updated GPU buffers or procedural GPU texture contents, call `RefreshLightShader()` on the light after the update. Light Shader currently applies to point and spot lights; it does not change directional/sky-light authoring or the surface-atlas/GI capture lighting path.
+
+### Material, World and Light output
+
+Each material graph has one output node. Its selector chooses **Material**, **World** or **Light**. Connected pins determine the compiled outputs; there are no Target or Is Active Output controls. Switching modes retains incompatible connections for switching back, but excludes them from compilation. Older World/Light output nodes migrate to this selector when loaded.
+
+For global volumetrics, select **World**, connect a volume shader to **Volume**, and assign the material to the render pipeline's **World Material**. VolumetricStage evaluates it without a fog actor, mesh or SDF. Density can use Geometry Position (world centimetres), including height-based fog. Camera far plane, the stage's Volume Distance and the Fog view flag constrain rendering. World Surface compiles, but this field currently only connects Volume; sky/environment authoring is separate.
+
+**Wireframe** evaluates actual triangle edges, with antialiasing and pixel or world-space width. It requires geometry shaders and a mesh surface pixel shader. **Tangent** supplies the authored UV tangent (empty name, UVMap or UV0), derivative tangents for UV1-UV3, or radial X/Y/Z directions. Arbitrary named UV layers are diagnosed until the renderer provides that mapping.
+
+### Scene Time material input
+
+Scene Time provides editor preview **Seconds** while editing, scaled game Seconds during play, and a continuous **Frame** value. Frame is Seconds multiplied by the pipeline's **Scene Frame Rate** (default 60), starting at zero. It is independent of the actual rendering FPS. During play, pausing the game or setting time scale to zero stops both outputs. Outside play mode, the editor preview clock keeps materials animated in scene views, material/node previews and Light Output profiles. A renderer may override ScaledTime and SceneFrameRate in material bind parameters for timeline previews or offline samples.
+
+Light Output graphs that read Scene Time refresh their cached profiles when the active scene clock changes, at most once per rendered frame per profile. Static light graphs retain their cache. Explicitly baking a time-dependent material captures its current time sample.
+
+### Color Ramp editor
+
+Color Ramp has an inline gradient and stop handles. Click the gradient to add a sampled stop, drag a handle to move it, and double-click a handle or click its colour swatch to open the colour picker. Position and Alpha accept exact numeric values. The stop index selects overlapping handles. Add/remove, Flip and Reset edit the stop collection; the editor keeps two to 32 stops. RGB/HSV/HSL, interpolation and hue controls update the gradient preview. Dragging previews locally and commits one undoable graph edit on release; Escape cancels the drag.
+
+### Material node catalogue
+
+Material add/search menus expose the Blender node library and the renderer extensions (execution/temps, Script, buffer reads, Texture Baker, Unlit and Volume Boundary). Legacy Flax definitions remain hidden for loading and editing existing graphs. Their menu flags are cloned per material catalogue, so other graph editors retain their own nodes. Texture asset drops create Image Texture nodes; parameter authoring uses Attribute.

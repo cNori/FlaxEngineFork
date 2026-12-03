@@ -609,6 +609,14 @@ void ShaderGenerator::ProcessGroupTools(Box* box, Node* node, Value& value)
 {
     switch (node->TypeID)
     {
+    case 41:
+        ProcessBufferRead(box, node, value);
+        break;
+
+    case 35: case 36: case 37: case 38: case 39: case 42:
+        ProcessControlFlowValue(box, node, value);
+        break;
+
     // Desaturation
     case 2:
     {
@@ -828,6 +836,34 @@ void ShaderGenerator::ProcessGroupTools(Box* box, Node* node, Value& value)
     case 29:
         value = tryGetValue(node->GetBox(0), Value::Zero);
         break;
+    // Blender Noise Texture. Keep the existing noise node contracts unchanged.
+    case 43:
+    {
+        if (node->Values.Count() != 12)
+        {
+            OnError(node, box, TEXT("Invalid Noise Texture settings."));
+            break;
+        }
+        const int32 dimension = Math::Clamp((int32)node->Values[0], 0, 2);
+        const int32 type = Math::Clamp((int32)node->Values[1], 0, 4);
+        const bool normalized = (bool)node->Values[2];
+        _includes.Add(TEXT("./Flax/Math/BlenderNoise.hlsl"));
+        const Value coordinate = dimension == 0 ? tryGetValue(node->GetBox(1), node->Values[4]).AsFloat() :
+            tryGetValue(node->GetBox(0), node->Values[3]).Cast(dimension == 1 ? VariantType::Float2 : VariantType::Float3);
+        Value inputs[7];
+        // Scale, Detail, Roughness, Lacunarity, Distortion, Offset, Gain.
+        for (int32 i = 0; i < 7; i++)
+            inputs[i] = tryGetValue(node->GetBox(i + 2), node->Values[i + 5]).AsFloat();
+        const Value result = writeLocal(VariantType::Float4, String::Format(
+            TEXT("BlenderNoiseTexture({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10})"),
+            coordinate.Value, inputs[0].Value, inputs[1].Value, inputs[2].Value, inputs[3].Value,
+            inputs[4].Value, inputs[5].Value, inputs[6].Value, type, normalized ? TEXT("true") : TEXT("false"),
+            node->GetBox(10)->HasConnection() ? TEXT("true") : TEXT("false")), node);
+        node->GetBox(9)->Cache = Value(VariantType::Float, result.Value + TEXT(".w"));
+        node->GetBox(10)->Cache = Value(VariantType::Float3, result.Value + TEXT(".xyz"));
+        value = box->Cache;
+        break;
+    }
     // Noises
     case 30:
     case 31:
@@ -1116,6 +1152,9 @@ ShaderGenerator::Value ShaderGenerator::writeLocal(ValueType type, Node* caller,
     case ValueType::Bool:
         typeName = TEXT("bool");
         break;
+    case ValueType::Int2: typeName = TEXT("int2"); break;
+    case ValueType::Int3: typeName = TEXT("int3"); break;
+    case ValueType::Int4: typeName = TEXT("int4"); break;
     case ValueType::Int:
         typeName = TEXT("int");
         break;
@@ -1172,6 +1211,9 @@ ShaderGenerator::Value ShaderGenerator::writeLocal(ValueType type, const String&
     case ValueType::Bool:
         typeName = TEXT("bool");
         break;
+    case ValueType::Int2: typeName = TEXT("int2"); break;
+    case ValueType::Int3: typeName = TEXT("int3"); break;
+    case ValueType::Int4: typeName = TEXT("int4"); break;
     case ValueType::Int:
         typeName = TEXT("int");
         break;

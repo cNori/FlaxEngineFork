@@ -5,6 +5,7 @@
 
 #include "./Flax/Common.hlsl"
 #include "./Flax/Math/Math.hlsl"
+#include "./Flax/Lighting/HeightFogCommon.hlsl"
 
 // Structure that contains information about exponential height fog
 struct ExponentialHeightFogData
@@ -27,42 +28,20 @@ struct ExponentialHeightFogData
     float VolumetricFogMaxDistance;
     float DirectionalInscatteringStartDistance;
     float StartDistance;
+    float4 ScatteringAlbedoIntensity;
+    float4 ScatteringSettings;
 };
 
 float4 GetExponentialHeightFog(ExponentialHeightFogData exponentialHeightFog, float3 posWS, float3 camWS, float skipDistance, float sceneDistance)
 {
     float3 cameraToPos = posWS - camWS;
-    float cameraToPosSqr = dot(cameraToPos, cameraToPos);
-    float cameraToPosLenInv = rsqrt(cameraToPosSqr);
-    float cameraToPosLen = cameraToPosSqr * cameraToPosLenInv;
-    float3 cameraToReceiverNorm = cameraToPos * cameraToPosLenInv;
+    float3 cameraToReceiverNorm = cameraToPos * rsqrt(max(dot(cameraToPos, cameraToPos), 0.000001f));
 
-    float rayOriginTerms = exponentialHeightFog.FogAtViewPosition;
-    float rayLength = cameraToPosLen;
-    float rayDirectionY = cameraToPos.y;
-
-    // Apply start distance offset
-    skipDistance = max(skipDistance, exponentialHeightFog.StartDistance);
-    if (skipDistance > 0)
-    {
-        float excludeIntersectionTime = skipDistance * cameraToPosLenInv;
-        float cameraToExclusionIntersectionY = excludeIntersectionTime * cameraToPos.y;
-        float exclusionIntersectionY = camWS.y + cameraToExclusionIntersectionY;
-        rayLength = (1.0f - excludeIntersectionTime) * cameraToPosLen;
-        rayDirectionY = cameraToPos.y - cameraToExclusionIntersectionY;
-        float exponent = exponentialHeightFog.FogHeightFalloff * (exclusionIntersectionY - exponentialHeightFog.FogHeight);
-        rayOriginTerms = exponentialHeightFog.FogDensity * exp2(-exponent);
-    }
-
-    // Calculate the integral of the ray starting from the view to the object position with the fog density function
-    float falloff = max(-127.0f, exponentialHeightFog.FogHeightFalloff * rayDirectionY);
-    float lineIntegral = (1.0f - exp2(-falloff)) / falloff;
-    float lineIntegralTaylor = log(2.0f) - (0.5f * Pow2(log(2.0f))) * falloff;
-    float exponentialHeightLineIntegralCalc = rayOriginTerms * (abs(falloff) > 0.01f ? lineIntegral : lineIntegralTaylor);
-    float exponentialHeightLineIntegral = exponentialHeightLineIntegralCalc * rayLength;
-
-    // Calculate the light that went through the fog
-    float expFogFactor = max(saturate(exp2(-exponentialHeightLineIntegral)), exponentialHeightFog.FogMinOpacity);
+    float startFraction = sceneDistance > 0 ? saturate(max(skipDistance, exponentialHeightFog.StartDistance) / sceneDistance) : 1;
+    float3 start = lerp(camWS, posWS, startFraction);
+    float4 profile = float4(exponentialHeightFog.FogDensity, exponentialHeightFog.FogHeight, exponentialHeightFog.FogHeightFalloff, 0);
+    float opticalDepth = HeightFogOpticalDepth(start, posWS, profile);
+    float expFogFactor = max(exp(-opticalDepth), exponentialHeightFog.FogMinOpacity);
 
     // Calculate the directional light inscattering
     float3 inscatteringColor = exponentialHeightFog.FogInscatteringColor;
@@ -71,8 +50,8 @@ float4 GetExponentialHeightFog(ExponentialHeightFogData exponentialHeightFog, fl
     if (exponentialHeightFog.ApplyDirectionalInscattering > 0)
     {
         float3 directionalLightInscattering = exponentialHeightFog.DirectionalInscatteringColor * pow(saturate(dot(cameraToReceiverNorm, exponentialHeightFog.InscatteringLightDirection)), exponentialHeightFog.DirectionalInscatteringExponent);
-        float dirExponentialHeightLineIntegral = exponentialHeightLineIntegralCalc * max(rayLength - exponentialHeightFog.DirectionalInscatteringStartDistance, 0.0f);
-        float directionalInscatteringFogFactor = saturate(exp2(-dirExponentialHeightLineIntegral));
+        float directionStart = sceneDistance > 0 ? saturate(max(exponentialHeightFog.DirectionalInscatteringStartDistance, max(skipDistance, exponentialHeightFog.StartDistance)) / sceneDistance) : 1;
+        float directionalInscatteringFogFactor = HeightFogTransmittance(lerp(camWS, posWS, directionStart), posWS, profile);
         directionalInscattering = directionalLightInscattering * (1.0f - directionalInscatteringFogFactor);
     }
 

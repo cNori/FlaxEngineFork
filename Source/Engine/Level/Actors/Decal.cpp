@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "Decal.h"
 #include "Engine/Content/Assets/MaterialInstance.h"
@@ -160,4 +162,27 @@ void Decal::OnTransformChanged()
 
     if (_sceneRenderingKey != -1)
         GetSceneRendering()->UpdateActor(this, _sceneRenderingKey);
+}
+
+void Decal::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Decal, &Decal::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+void Decal::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineDecalProxy(this) : nullptr);
+}
+void Decal::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Decal, &Decal::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "AnimatedModel.h"
 #include "BoneSocket.h"
@@ -1295,7 +1297,7 @@ void AnimatedModel::Draw(RenderContextBatch& renderContextBatch)
     Matrix world;
     const Float3 translation = _transform.Translation - renderContext.View.Origin;
     Matrix::Transformation(_transform.Scale, _transform.Orientation, translation, world);
-    auto drawState = renderContext.Buffers->GetGeometryDrawState(&GetScene()->Rendering, _sceneRenderingKey, this);
+    auto drawState = renderContext.Buffers->GetGeometryDrawState(GetScene() ? &GetScene()->Rendering : nullptr, _sceneRenderingKey, this);
     SkinnedMesh::DrawInfo draw;
     draw.DrawModes = DrawModes;
     if (drawState && EnumHasAllFlags(renderContext.View.Flags, ViewFlags::OcclusionCulling) && renderContextBatch.Buffers->OcclusionCulling && !renderContextBatch.Buffers->OcclusionCulling->IsVisible(_box, *drawState))
@@ -1625,6 +1627,9 @@ MeshDeformation* AnimatedModel::GetMeshDeformation() const
 
 void AnimatedModel::OnDeleteObject()
 {
+    Renderer::PipelineChanged.Unbind<AnimatedModel, &AnimatedModel::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
     // Ensure this object is no longer referenced for anim update
     Animations::RemoveFromUpdate(this);
 
@@ -1635,4 +1640,19 @@ void AnimatedModel::WaitForModelLoad()
 {
     if (SkinnedModel)
         SkinnedModel->WaitForLoaded();
+}
+
+void AnimatedModel::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineAnimatedModelProxy(this) : nullptr);
+}
+void AnimatedModel::Initialize()
+{
+    ModelInstanceActor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<AnimatedModel, &AnimatedModel::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "Foliage.h"
 #include "FoliageType.h"
@@ -960,6 +962,7 @@ void Foliage::OnFoliageTypeModelLoaded(int32 index)
 
 void Foliage::RebuildClusters()
 {
+    ++_pipelineGeometryVersion;
     PROFILE_CPU();
     PROFILE_MEM(LevelFoliage);
 
@@ -1801,4 +1804,51 @@ void Foliage::OnTransformChanged()
 
     UpdateBounds();
     RebuildClusters();
+}
+
+void Foliage::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Foliage, &Foliage::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+void Foliage::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineFoliageProxy(this) : nullptr);
+}
+void Foliage::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Foliage, &Foliage::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+
+void Foliage::DrawInstanceForPipeline(int32 index, RenderContext& context)
+{
+    if (index < 0 || index >= Instances.Count()) return;
+    auto& instance = Instances[index];
+    if (!FoliageTypes.IsValidIndex(instance.Type)) return;
+    auto& type = FoliageTypes[instance.Type];
+    if (!type.Model || !type.Model->CanBeRendered()) return;
+    RenderContextBatch batch(context); batch.EnableAsync = false;
+    InitType(batch, context.View, instance.Type);
+    Matrix world;
+    context.View.GetWorldMatrix(_transform.LocalToWorld(instance.Transform), world);
+    Mesh::DrawInfo draw;
+    draw.Flags = GetStaticFlags();
+    draw.Lightmap = _scene ? _scene->LightmapsData.GetReadyLightmap(instance.LightmapTextureIndex) : nullptr;
+    draw.LightmapUVs = &instance.LightmapUVsArea;
+    draw.Buffer = &type.Entries;
+    draw.World = &world;
+    draw.Bounds = instance.Bounds; draw.Bounds.Center -= context.View.Origin;
+    draw.PerInstanceRandom = instance.Random;
+    draw.DrawModes = type.GetDrawModes() & DrawPass::GBuffer;
+    draw.SetStencilValue(_layer);
+    type.Model->Draw(context, draw);
 }

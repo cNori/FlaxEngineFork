@@ -24,7 +24,7 @@ struct ForwardShadingFeature : MaterialShaderFeature
 {
     enum { MaxLocalLights = 4 };
 
-    enum { SRVs = 6 };
+    enum { SRVs = 23 };
 
     PACK_STRUCT(struct Data {
         ShaderLightData DirectionalLight;
@@ -32,9 +32,12 @@ struct ForwardShadingFeature : MaterialShaderFeature
         ShaderEnvProbeData EnvironmentProbe;
         ShaderExponentialHeightFogData ExponentialHeightFog;
         ShaderVolumetricFogData VolumetricFogData;
-        Float3 Dummy2;
+        Float3 V2ShadowData;
         uint32 LocalLightsCount;
         ShaderLightData LocalLights[MaxLocalLights];
+        uint32 LocalLightVisibility[MaxLocalLights];
+        Float4 LocalEmissionRight[MaxLocalLights];
+        Float4 LocalEmissionUp[MaxLocalLights];
         });
 
     static void Bind(MaterialShader::BindParameters& params, Span<byte>& cb, int32& srv);

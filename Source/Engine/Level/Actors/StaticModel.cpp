@@ -1,8 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "StaticModel.h"
-#include "Engine/Graphics/RendererV2/RenderCollectionContext.h"
-#include "Engine/Graphics/RendererV2/RenderCompositor.h"
+#include "Engine/Renderer/RenderList.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Core/Math/Rectangle.h"
 #include "Engine/Engine/Engine.h"
 #include "Engine/Content/Deprecated.h"
@@ -67,6 +68,8 @@ StaticModel::StaticModel(const SpawnParams& params)
 
 StaticModel::~StaticModel()
 {
+    Renderer::PipelineChanged.Unbind<StaticModel, &StaticModel::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
     for (int32 lodIndex = 0; lodIndex < _vertexColorsCount; lodIndex++)
         SAFE_DELETE_GPU_RESOURCE(_vertexColorsBuffer[lodIndex]);
     if (_deformation)
@@ -270,6 +273,7 @@ void StaticModel::RemoveVertexColors()
 
 void StaticModel::OnAssetChanged(Asset* asset, void* caller)
 {
+    _pipelineRegistration.Notify(RenderPipelineProxyChange::Geometry | RenderPipelineProxyChange::Bounds);
     if (_residencyChangedModel)
     {
         _residencyChangedModel = nullptr;
@@ -287,6 +291,7 @@ void StaticModel::OnAssetChanged(Asset* asset, void* caller)
 
 void StaticModel::OnAssetLoaded(Asset* asset, void* caller)
 {
+    _pipelineRegistration.Notify(RenderPipelineProxyChange::Geometry | RenderPipelineProxyChange::Bounds);
     Entries.SetupIfInvalid(Model);
     UpdateBounds();
     if (_sceneRenderingKey == -1 && _scene && _isActiveInHierarchy && _isEnabled && !_residencyChangedModel)
@@ -306,6 +311,7 @@ void StaticModel::OnAssetLoaded(Asset* asset, void* caller)
 
 void StaticModel::OnModelResidencyChanged()
 {
+    _pipelineRegistration.Notify(RenderPipelineProxyChange::Geometry | RenderPipelineProxyChange::Bounds);
     if (_sceneRenderingKey == -1 && _scene && Model && Model->GetLoadedLODs() > 0 && _residencyChangedModel)
     {
         GetSceneRendering()->AddActor(this, _sceneRenderingKey);
@@ -328,6 +334,7 @@ void StaticModel::UpdateBounds()
         _box = BoundingBox(_transform.Translation);
     }
     BoundingSphere::FromBox(_box, _sphere);
+    _pipelineRegistration.UpdateTransform();
     if (_sceneRenderingKey != -1)
         GetSceneRendering()->UpdateActor(this, _sceneRenderingKey, ISceneRenderingListener::Bounds);
 }
@@ -727,30 +734,65 @@ void StaticModel::WaitForModelLoad()
         Model->WaitForLoaded();
 }
 
-uint64 StaticModel::GetIVD_RenderTypeId()
+
+void StaticModel::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
 {
-    static uint64 ID = StringUtils::GetHashCode(TEXT("StaticModelActor"));
-    return ID;
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineMeshProxy(this) : nullptr);
 }
 
-void* StaticModel::GetIVD_WorldTransform()
+void StaticModel::Initialize()
 {
-    return (void*)&GetTransform();
+    ModelInstanceActor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<StaticModel, &StaticModel::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }
 
-void* StaticModel::GetIVD_Bounds()
+void StaticModel::OnDeleteObject()
 {
-    return (void*)&GetBoundingBox();
+    Renderer::PipelineChanged.Unbind<StaticModel, &StaticModel::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    ModelInstanceActor::OnDeleteObject();
 }
 
-void* StaticModel::GetIVD_BoundsSphere()
+void StaticModel::DrawForPipeline(RenderContext& renderContext, const Matrix& world, const Matrix* previousWorld)
 {
-    return (void*)&this->GetBoundingSphere();
-}
+    auto* model = Model.Get();
+    if (!model || !model->CanBeRendered()) return;
+    Mesh::DrawInfo draw;
+    draw.DrawModes = _drawModes;
+    if (_vertexColorsDirty)
+        FlushVertexColors();
 
-void StaticModel::Collect(RenderCollectionContext& context)
-{
-    if (!context.Compositor || !context.Pipeline || !Model || !Model->IsLoaded())
-        return;
-    context.Compositor->Submit(context.Pipeline, static_cast<IVisualData*>(this));
+    draw.Buffer = &Entries;
+    draw.World = const_cast<Matrix*>(&world);
+    draw.DrawState = nullptr;
+    draw.Deformation = _deformation;
+    draw.Lightmap = _scene && Lightmap.TextureIndex != -1 ? _scene->LightmapsData.GetReadyLightmap(Lightmap.TextureIndex) : nullptr;
+    draw.LightmapUVs = &Lightmap.UVsArea;
+    draw.Flags = _staticFlags;
+    draw.Bounds = _sphere;
+    draw.Bounds.Center -= renderContext.View.Origin;
+    draw.PerInstanceRandom = GetPerInstanceRandom();
+    draw.LODBias = _lodBias;
+    draw.ForcedLOD = _forcedLod;
+    draw.SortOrder = _sortOrder;
+    draw.VertexColors = _vertexColorsCount ? _vertexColorsBuffer : nullptr;
+    draw.SetStencilValue(_layer);
+#if GPU_ENABLE_DEVELOPMENT
+    if (HasStaticFlag(StaticFlags::Lightmap))
+        draw.LightmapScale = _scaleInLightmap;
+#endif
+
+
+    const int32 first = renderContext.List->DrawCalls.Count();
+    RenderContextBatch batch(renderContext); batch.EnableAsync = false;
+    model->Draw(batch, draw); batch.FlushWaitLabels();
+    if (previousWorld)
+        for (int32 i = first; i < renderContext.List->DrawCalls.Count(); i++)
+            renderContext.List->DrawCalls[i].Surface.PrevWorld = *previousWorld;
 }

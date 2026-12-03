@@ -32,7 +32,7 @@ MaterialValue MaterialGenerator::AccessParticleAttribute(Node* caller, const Str
         param.Override = true;
         param.Name = mappingName;
         param.ShaderName = getParamName(_parameters.Count());
-        param.AsInteger = 0;
+        param.AsInteger = -1;
         param.ID = Guid::New();
         attributeMapping = &param;
     }
@@ -90,8 +90,11 @@ MaterialValue MaterialGenerator::AccessParticleAttribute(Node* caller, const Str
 
 void MaterialGenerator::ProcessGroupParticles(Box* box, Node* node, Value& value)
 {
-    // Only particle shaders can access particles data
-    if (GetRootLayer()->Domain != MaterialDomain::Particle && GetRootLayer()->Domain != MaterialDomain::VolumeParticle)
+    const bool genericVolume = GetRootLayer()->Domain == MaterialDomain::Surface && _volumeOutput && _treeType == MaterialTreeType::PixelShader;
+    if (genericVolume) _includes.Add(TEXT("./Flax/Math/VolumeParticle.hlsl"));
+    // Generic Volume outputs can read the particle stream when rendered by a
+    // particle module; the same material has zero-valued attributes on meshes.
+    if (!genericVolume && GetRootLayer()->Domain != MaterialDomain::Particle && GetRootLayer()->Domain != MaterialDomain::VolumeParticle)
     {
         value = MaterialValue::Zero;
         return;

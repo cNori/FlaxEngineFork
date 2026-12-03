@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "DeferredMaterialShader.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/LightEmissionRenderer.h"
 #include "MaterialShaderFeatures.h"
 #include "MaterialParams.h"
 #include "Engine/Graphics/RenderBuffers.h"
@@ -34,12 +35,15 @@ void DeferredMaterialShader::Bind(BindParameters& params)
     auto& view = params.RenderContext.View;
     auto& drawCall = *params.DrawCall;
     Span<byte> cb(_cbData.Get(), _cbData.Count());
-    int32 srv = 2;
+    int32 srv = EnumHasAnyFlags(_info.GetOutputFlags(), MaterialOutputFlags::Volume) ? 3 : 2;
 
+    if(EnumHasAnyFlags(_info.FeaturesFlags,MaterialFeaturesFlags::LightProfile))
+        LightEmissionRenderer::BindContext(context,Float3::One,1.f,Float3::Zero);
     // Setup features
     const bool useLightmap = _info.BlendMode == MaterialBlendMode::Opaque && LightmapFeature::Bind(params, cb, srv);
     if (_info.ShadingModel == MaterialShadingModel::CustomLit)
         ForwardShadingFeature::Bind(params, cb, srv);
+    if(EnumHasAnyFlags(_info.FeaturesFlags,MaterialFeaturesFlags::MaterialRayQueries))SDFReflectionsFeature::Bind(params,cb,srv);
 
     // Setup parameters
     MaterialParameter::BindMeta bindMeta;
@@ -50,6 +54,7 @@ void DeferredMaterialShader::Bind(BindParameters& params)
     bindMeta.CanSampleDepth = false;
     bindMeta.CanSampleGBuffer = false;
     MaterialParams::Bind(params.ParamsLink, bindMeta);
+    BindVolumeParticleAttributes(params, bindMeta.Constants);
     context->BindSR(0, params.ObjectBuffer);
 
     // Bind skinning buffer
@@ -67,8 +72,14 @@ void DeferredMaterialShader::Bind(BindParameters& params)
         context->BindCB(0, _cb);
     }
 
+    if (BindVolumePipeline(params))
+        return;
+
     // Select pipeline state based on current pass and render mode
-    CullMode cullMode = view.Pass == DrawPass::Depth ? CullMode::TwoSided : _info.CullMode;
+    const bool cullShadowBackfaces = params.RenderContext.IsShadowPass && EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::ShadowBackfaceCulling);
+    const CullMode depthCull = params.RenderContext.IsShadowPass ? (cullShadowBackfaces ? CullMode::Normal : CullMode::TwoSided) :
+        (EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::MaterialSettings) ? _info.CullMode : CullMode::TwoSided);
+    CullMode cullMode = view.Pass == DrawPass::Depth ? depthCull : _info.CullMode;
 #if USE_EDITOR
     if (IsRunningRadiancePass)
         cullMode = CullMode::TwoSided;
@@ -79,8 +90,19 @@ void DeferredMaterialShader::Bind(BindParameters& params)
         cullMode = cullMode == CullMode::Normal ? CullMode::Inverted : CullMode::Normal;
     }
     const auto cache = params.Instanced ? &_cacheInstanced : &_cache;
-    PipelineStateCache* psCache = cache->GetPS(view.Pass, useLightmap, useSkinning, usePerBoneMotionBlur);
+    PipelineStateCache* psCache = cache->GetPS(view.Pass, useLightmap, useSkinning, usePerBoneMotionBlur, view.DepthPassDepthClip);
     ASSERT(psCache);
+    if(params.RenderContext.IsMaterialShadingPass)
+    {
+        auto* closure=&_closureCache[useLightmap?2:useSkinning?1:0];
+        if(!closure->Desc.PS)
+        {
+            auto desc=psCache->Desc;desc.DepthWriteEnable=false;
+            if(desc.DepthFunc!=ComparisonFunc::Always)desc.DepthFunc=ComparisonFunc::DefaultEqual;
+            closure->Init(desc);
+        }
+        psCache=closure;
+    }
     GPUPipelineState* state = psCache->GetPS(this, cullMode);
 
     // Bind pipeline
@@ -93,6 +115,7 @@ void DeferredMaterialShader::Unload()
     // Base
     MaterialShader::Unload();
 
+    for(auto& cache:_closureCache)cache.Release();
     _cache.Release();
     _cacheInstanced.Release();
 }
@@ -104,6 +127,13 @@ bool DeferredMaterialShader::Load()
     _drawModes = DrawPass::Depth | DrawPass::GBuffer | DrawPass::GlobalSurfaceAtlas | DrawPass::MotionVectors | DrawPass::Wireframe;
     bool failed = false;
     auto psDesc = GPUPipelineState::Description::Default;
+    const bool wireframeNode=EnumHasAnyFlags(_info.FeaturesFlags,MaterialFeaturesFlags::WireframeNode);
+    if(wireframeNode)
+    {
+        if(!GPUDevice::Instance->Limits.HasGeometryShaders)return true;
+        psDesc.GS=_shader->GetGS("GS_MaterialWireframe");
+        if(!psDesc.GS)return true;
+    }
     psDesc.DepthWriteEnable = EnumHasNoneFlags(_info.FeaturesFlags, MaterialFeaturesFlags::DisableDepthWrite);
     psDesc.Wireframe = EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::Wireframe);
     psDesc.CullMode = _info.CullMode;
@@ -236,7 +266,7 @@ bool DeferredMaterialShader::Load()
         psDesc.DS = nullptr;
     }
     GPUShaderProgramVS* instancedDepthPassVS;
-    if (useTessDepth || EnumHasAnyFlags(_info.UsageFlags, MaterialUsageFlags::UseMask | MaterialUsageFlags::UsePositionOffset))
+    if (wireframeNode || useTessDepth || EnumHasAnyFlags(_info.UsageFlags, MaterialUsageFlags::UseMask | MaterialUsageFlags::UsePositionOffset))
     {
         // Materials with masking need full vertex buffer to get texcoord used to sample textures for per pixel masking.
         // Materials with world pos offset need full VB to apply offset using texcoord etc.
@@ -252,14 +282,26 @@ bool DeferredMaterialShader::Load()
         psDesc.PS = nullptr;
     }
     _cache.Depth.Init(psDesc);
+    psDesc.DepthClipEnable = true;
+    _cache.DepthClipped.Init(psDesc);
+    psDesc.DepthClipEnable = false;
     psDesc.VS = instancedDepthPassVS;
     _cacheInstanced.Depth.Init(psDesc);
+    psDesc.DepthClipEnable = true;
+    _cacheInstanced.DepthClipped.Init(psDesc);
+    psDesc.DepthClipEnable = false;
 
     // Depth Pass with skinning
     psDesc.VS = vsSkinned;
     _cache.DepthSkinned.Init(psDesc);
+    psDesc.DepthClipEnable = true;
+    _cache.DepthClippedSkinned.Init(psDesc);
+    psDesc.DepthClipEnable = false;
     psDesc.VS = vsSkinnedInstanced;
     _cacheInstanced.DepthSkinned.Init(psDesc);
+    psDesc.DepthClipEnable = true;
+    _cacheInstanced.DepthClippedSkinned.Init(psDesc);
+    psDesc.DepthClipEnable = false;
 
     return failed;
 }

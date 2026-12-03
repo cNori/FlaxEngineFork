@@ -9,6 +9,7 @@
 #if COMPILE_WITH_SHADER_COMPILER
 #include "Engine/Engine/CommandLine.h"
 #include "Engine/Content/Deprecated.h"
+#include "Engine/Content/Assets/MaterialBase.h"
 #include "Engine/Serialization/MemoryReadStream.h"
 #endif
 #include "Engine/Profiler/ProfilerCPU.h"
@@ -119,7 +120,7 @@ bool ShaderAssetBase::SaveShaderAsset() const
 
 bool IsValidShaderCache(DataContainer<byte>& shaderCache, Array<String>& includes)
 {
-    if (shaderCache.Length() == 0)
+    if (shaderCache.Length() < 17)
         return false;
     MemoryReadStream stream(shaderCache.Get(), shaderCache.Length());
 
@@ -132,6 +133,11 @@ bool IsValidShaderCache(DataContainer<byte>& shaderCache, Array<String>& include
     // Read the location of additional data that contains list of included source files
     int32 additionalDataStart;
     stream.ReadInt32(&additionalDataStart);
+    int32 shadersCount;
+    stream.ReadInt32(&shadersCount);
+    if (shadersCount <= 0 || shadersCount > shaderCache.Length() / 16 ||
+        additionalDataStart < 13 || additionalDataStart > shaderCache.Length() - 4)
+        return false;
     stream.SetPosition(additionalDataStart);
 
     // Read all includes
@@ -233,16 +239,17 @@ bool ShaderAssetBase::LoadShaderCache(ShaderCacheResult& result)
         // Remove current profile internal chunk (it could be loaded by the asset itself during precaching phrase)
         parent->ReleaseChunk(cacheChunkIndex);
 
-        // Compile a private copy. The asset chunk stays encrypted so overlapping
-        // compilation or reload cannot change the source while a compiler reads it.
-        auto sourceChunk = parent->GetChunk(SHADER_FILE_CHUNK_SOURCE);
-        BytesContainer sourceCode;
-        sourceCode.Copy(sourceChunk->Data);
-        auto sourceLength = sourceCode.Length();
+        // Source chunks are shared with asset validation/reimport. Never decrypt
+        // them in place: overlapping reloads can otherwise compile ciphertext
+        // or save it a second time. The compiler owns this private snapshot.
+        const auto sourceChunk = parent->GetChunk(SHADER_FILE_CHUNK_SOURCE);
+        BytesContainer sourceData;
+        sourceData.Copy(sourceChunk->Data);
+        const auto sourceLength = sourceData.Length();
         if (sourceLength < 1)
             return true;
-        auto source = reinterpret_cast<char*>(sourceCode.Get());
-        Encryption::DecryptBytes(sourceCode.Get(), sourceLength - 1);
+        auto source = reinterpret_cast<char*>(sourceData.Get());
+        Encryption::DecryptBytes(sourceData.Get(), sourceLength);
         source[sourceLength - 1] = 0;
 
         // Init shader cache output stream

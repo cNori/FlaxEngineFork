@@ -1481,12 +1481,12 @@ namespace FlaxEditor.Surface.Archetypes
                     true,
                     (int)ModuleType.Render,
                     Guid.Empty, // Material
-                    (int)(DrawPass.Forward | DrawPass.Distortion), // Draw Modes
+                    (int)DrawPass.Default, // Draw Modes
                 },
                 Elements = new[]
                 {
                     // Material
-                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "The material used for sprites rendering (quads). It must have Domain set to Particle."),
+                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "The material used for sprites rendering (quads). Supports Particle materials and Surface materials. Surface materials use CPU simulation."),
                     NodeElementArchetype.Factory.Asset(100.0f, -10, 2, typeof(MaterialBase)),
 
                     // Draw Modes
@@ -1553,7 +1553,7 @@ namespace FlaxEditor.Surface.Archetypes
                     (int)ModuleType.Render,
                     Guid.Empty, // Model
                     Guid.Empty, // Material
-                    (int)(DrawPass.Forward | DrawPass.Distortion), // Draw Modes
+                    (int)DrawPass.Default, // Draw Modes
                 },
                 Elements = new[]
                 {
@@ -1562,7 +1562,7 @@ namespace FlaxEditor.Surface.Archetypes
                     NodeElementArchetype.Factory.Asset(100.0f, -10, 2, typeof(Model)),
 
                     // Material
-                    NodeElementArchetype.Factory.Text(0, -10 + 70, "Material", 80.0f, 16.0f, "The material used for models rendering. It must have Domain set to Particle."),
+                    NodeElementArchetype.Factory.Text(0, -10 + 70, "Material", 80.0f, 16.0f, "The material used for models rendering. Supports Particle materials and Surface materials. Surface materials use CPU simulation."),
                     NodeElementArchetype.Factory.Asset(100.0f, -10 + 70, 3, typeof(MaterialBase)),
 
                     // Draw Modes
@@ -1591,7 +1591,7 @@ namespace FlaxEditor.Surface.Archetypes
                 Elements = new[]
                 {
                     // Material
-                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "The material used for ribbons rendering. It must have Domain set to Particle."),
+                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "The Particle material used for ribbon rendering."),
                     NodeElementArchetype.Factory.Asset(80, -10, 2, typeof(MaterialBase)),
 
                     // UV options
@@ -1611,10 +1611,29 @@ namespace FlaxEditor.Surface.Archetypes
             },
             new NodeArchetype
             {
+                TypeID = 406,
+                Create = CreateParticleModuleNode,
+                Title = "Mesh Volume Rendering",
+                Description = "Renders the combined SDF of particle mesh instances using a Material Output Volume shader. Uses Position, Rotation and Scale attributes. CPU simulation; no fog actor required.",
+                Flags = DefaultModuleFlags,
+                Size = new Float2(260, 200),
+                DefaultValues = new object[] { true, (int)ModuleType.Render, Guid.Empty, Guid.Empty, 0.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Text(0, -10, "Model", 80.0f, 16.0f, "Source model with a generated SDF. All particles share this model's SDF."),
+                    NodeElementArchetype.Factory.Asset(100.0f, -10, 2, typeof(Model)),
+                    NodeElementArchetype.Factory.Text(0, 60, "Material", 80.0f, 16.0f, "Material with its Volume output connected. Add a separate sprite or model renderer for a Surface output."),
+                    NodeElementArchetype.Factory.Asset(100.0f, 60, 3, typeof(MaterialBase)),
+                    NodeElementArchetype.Factory.Text(0, 140, "Blend Radius", 100.0f, 16.0f, "Smooth-union radius in world centimetres. Zero keeps hard intersections."),
+                    NodeElementArchetype.Factory.Float(110.0f, 140, 4, -1, 0.0f),
+                },
+            },
+            new NodeArchetype
+            {
                 TypeID = 405,
                 Create = CreateParticleModuleNode,
-                Title = "Volumetric Fog Rendering",
-                Description = "Draws the particle into the volumetric fog (material color, opacity and emission are used for local fog properties).",
+                Title = "Sphere Volume Rendering",
+                Description = "Renders each particle as a spherical participating medium using a Material Output Volume shader. Works without a fog actor and uses the Radius attribute. Uses CPU simulation.",
                 Flags = DefaultModuleFlags,
                 Size = new Float2(200, 70),
                 DefaultValues = new object[]
@@ -1626,7 +1645,7 @@ namespace FlaxEditor.Surface.Archetypes
                 Elements = new[]
                 {
                     // Material
-                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "The material used for volumetric fog rendering. It must have Domain set to Particle."),
+                    NodeElementArchetype.Factory.Text(0, -10, "Material", 80.0f, 16.0f, "Use a material with its Volume output connected. Density, scattering, emission, boundary fade and particle attributes are evaluated inside each particle. Legacy volume-particle materials are also supported."),
                     NodeElementArchetype.Factory.Asset(80, -10, 2, typeof(MaterialBase)),
                 },
             },

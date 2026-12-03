@@ -1,6 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Skybox.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Core/Math/Color.h"
 #include "Engine/Core/Types/Variant.h"
 #include "Engine/Renderer/RenderList.h"
@@ -165,4 +167,26 @@ void Skybox::OnTransformChanged()
     _box = BoundingBox(_transform.Translation);
     _sphere = BoundingSphere(_transform.Translation, 0.0f);
     _rotationEuler = GetOrientation().GetEuler() * DegreesToRadians;
+}
+
+void Skybox::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineSkyProxy(this) : nullptr);
+}
+void Skybox::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Skybox, &Skybox::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void Skybox::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Skybox, &Skybox::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
 }

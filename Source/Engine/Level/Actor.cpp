@@ -32,6 +32,7 @@
 
 #if USE_EDITOR
 #include "Editor/Editor.h"
+#include "Engine/Debug/DebugDraw.h"
 #define CHECK_EXECUTE_IN_EDITOR if (Editor::IsPlayMode || script->_executeInEditor)
 #else
 #define CHECK_EXECUTE_IN_EDITOR
@@ -1503,23 +1504,19 @@ void Actor::Draw(RenderContextBatch& renderContextBatch)
 {
 }
 
-void Actor::Collect(RenderCollectionContext& renderCollectionContext)
-{
-}
-
 #if USE_EDITOR
 
 void Actor::OnDebugDraw()
 {
     for (auto* script : Scripts)
-        if (script->GetEnabled())
+        if (script->GetEnabled() && DebugDraw::IsScriptDebugDrawEnabled(script))
             script->OnDebugDraw();
 }
 
 void Actor::OnDebugDrawSelected()
 {
     for (auto* script : Scripts)
-        if (script->GetEnabled())
+        if (script->GetEnabled() && DebugDraw::IsScriptDebugDrawEnabled(script))
             script->OnDebugDrawSelected();
 }
 

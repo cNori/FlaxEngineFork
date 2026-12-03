@@ -44,6 +44,8 @@ namespace FlaxEditor.Surface
         /// <inheritdoc />
         public void OnParamCreated(SurfaceParameter param)
         {
+            if(param.Type.Type==typeof(FlaxEngine.GPUBuffer) && string.IsNullOrEmpty(param.BufferLayoutJson))
+                param.BufferLayoutJson=Archetypes.ShaderBufferNodes.DefaultLayout;
             for (int i = 0; i < Nodes.Count; i++)
             {
                 if (Nodes[i] is IParametersDependantNode node)

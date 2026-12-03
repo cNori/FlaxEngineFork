@@ -25,8 +25,8 @@ bool VisjectMeta::Load(ReadStream* stream, bool loadData)
 
         uint32 dataSize;
         stream->ReadUint32(&dataSize);
-        e.IsLoaded = loadData;
-        if (loadData)
+        e.IsLoaded = loadData || e.TypeID == VISJECT_META_GPU_BUFFER_LAYOUT;
+        if (e.IsLoaded)
         {
             e.Data.Resize(dataSize, false);
             if (dataSize > 0)
@@ -55,7 +55,7 @@ bool VisjectMeta::Save(WriteStream* stream, bool saveData) const
         stream->WriteInt32(e.TypeID);
         stream->WriteInt64(0); // unused creation time
 
-        const uint32 dataSize = e.IsLoaded && saveData ? e.Data.Count() : 0;
+        const uint32 dataSize = e.IsLoaded && (saveData || e.TypeID == VISJECT_META_GPU_BUFFER_LAYOUT) ? e.Data.Count() : 0;
         stream->WriteUint32(dataSize);
         if (dataSize > 0)
         {

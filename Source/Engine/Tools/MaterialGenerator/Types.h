@@ -52,6 +52,7 @@ enum class TransformCoordinateSystem
 };
 
 #define ROOT_NODE_TYPE GRAPH_NODE_MAKE_TYPE(1, 1)
+#define MATERIAL_OUTPUT_NODE_TYPE GRAPH_NODE_MAKE_TYPE(1, 55)
 
 class MaterialLayer;
 

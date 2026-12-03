@@ -10,7 +10,7 @@
 /// <summary>
 /// Current materials shader version.
 /// </summary>
-#define MATERIAL_GRAPH_VERSION 187
+#define MATERIAL_GRAPH_VERSION 226
 
 class Material;
 class GPUShader;
@@ -68,6 +68,10 @@ protected:
     GPUConstantBuffer* _cb;
     Array<byte> _cbData;
     MaterialInfo _info;
+    GPUPipelineState* _volumeState = nullptr;
+    GPUPipelineState* _volumeParticleState = nullptr;
+    void BindVolumeParticleAttributes(BindParameters& params, Span<byte> constants);
+    bool BindVolumePipeline(BindParameters& params);
 
 protected:
     /// <summary>

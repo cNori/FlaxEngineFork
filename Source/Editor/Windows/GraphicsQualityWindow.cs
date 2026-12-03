@@ -63,6 +63,14 @@ namespace FlaxEditor.Windows
                 set => Graphics.VolumetricFogQuality = value;
             }
 
+            [DefaultValue(64)]
+            [EditorOrder(1251), EditorDisplay("Quality", "Volumetric Ray March Samples"), Limit(1, 1024), Tooltip("Base samples across each material volume AABB; SDF tracing skips empty space.")]
+            public int VolumetricRayMarchSamples
+            {
+                get => Graphics.VolumetricRayMarchSamples;
+                set => Graphics.VolumetricRayMarchSamples = Mathf.Clamp(value, 1, 1024);
+            }
+
             [DefaultValue(Quality.High)]
             [EditorOrder(1280), EditorDisplay("Quality"), Tooltip("The Global SDF quality. Controls the volume texture resolution and amount of cascades to use.")]
             public Quality GlobalSDFQuality

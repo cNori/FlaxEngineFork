@@ -1,6 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "SkyLight.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/IRenderPipelineWorldScene.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Platform/FileSystem.h"
 #include "Engine/Graphics/RenderView.h"
@@ -110,7 +113,11 @@ void SkyLight::UpdateBounds()
 
 void SkyLight::Draw(RenderContextBatch& renderContextBatch)
 {
-    RenderContext& renderContext = renderContextBatch.GetMainContext();
+    CollectLightData(renderContextBatch.GetMainContext());
+}
+
+void SkyLight::CollectLightData(RenderContext& renderContext)
+{
     float brightness = Brightness;
     AdjustBrightness(renderContext.View, brightness);
     const Float3 position = GetPosition() - renderContext.View.Origin;
@@ -129,7 +136,9 @@ void SkyLight::Draw(RenderContextBatch& renderContextBatch)
         data.Radius = GetScaledRadius();
         if (Mode == Modes::RealtimeSkybox)
         {
-            if (GPUTextureView* skybox = GBufferPass::Instance()->RenderSkybox(renderContext, GPUDevice::Instance->GetMainContext()))
+            if (renderContext.WorldScene)
+                data.CubemapImageView = renderContext.WorldScene->GetSky();
+            else if (GPUTextureView* skybox = GBufferPass::Instance()->RenderSkybox(renderContext, GPUDevice::Instance->GetMainContext()))
             {
                 data.CubemapImageView = skybox;
             }
@@ -204,4 +213,31 @@ void SkyLight::OnTransformChanged()
     Light::OnTransformChanged();
 
     UpdateBounds();
+}
+
+SkyLight::~SkyLight()
+{
+    Renderer::PipelineChanged.Unbind<SkyLight, &SkyLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
+}
+void SkyLight::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineLightProxy(this) : nullptr);
+}
+void SkyLight::Initialize()
+{
+    Light::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<SkyLight, &SkyLight::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void SkyLight::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<SkyLight, &SkyLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Light::OnDeleteObject();
 }

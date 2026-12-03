@@ -163,6 +163,7 @@ Variant MaterialParameter::GetValue() const
     case MaterialParameterType::GPUTextureArray:
     case MaterialParameterType::GPUTextureCube:
     case MaterialParameterType::GPUTexture:
+    case MaterialParameterType::GPUBufferRaw:
     case MaterialParameterType::GPUBuffer:
         return _asObject.Get();
     default:
@@ -232,6 +233,7 @@ void MaterialParameter::SetValue(const Variant& value)
     case MaterialParameterType::GPUTextureCube:
     case MaterialParameterType::GPUTextureArray:
     case MaterialParameterType::GPUTexture:
+    case MaterialParameterType::GPUBufferRaw:
     case MaterialParameterType::GPUBuffer:
         switch (value.Type.Type)
         {
@@ -247,6 +249,7 @@ void MaterialParameter::SetValue(const Variant& value)
         case VariantType::Object:
             switch (_type)
             {
+            case MaterialParameterType::GPUBufferRaw:
             case MaterialParameterType::GPUBuffer:
                 _asObject = Cast<GPUBuffer>(value.AsObject);
                 break;
@@ -520,10 +523,12 @@ void MaterialParameter::Bind(BindMeta& meta) const
         *((GlobalSignDistanceFieldPass::ConstantsData*)(meta.Constants.Get() + _offset)) = bindingData.Constants;
         break;
     }
+    case MaterialParameterType::GPUBufferRaw:
     case MaterialParameterType::GPUBuffer:
     {
         const auto buffer = _asObject.As<GPUBuffer>();
-        const auto view = buffer ? buffer->View() : nullptr;
+        const bool valid = buffer && (_type != MaterialParameterType::GPUBufferRaw || EnumHasAllFlags(buffer->GetFlags(), GPUBufferFlags::RawBuffer | GPUBufferFlags::ShaderResource));
+        const auto view = valid ? buffer->View() : nullptr;
         meta.Context->BindSR(_registerIndex, view);
         break;
     }
@@ -769,6 +774,7 @@ bool MaterialParams::Load(ReadStream* stream)
                 case MaterialParameterType::GPUTextureCube:
                 case MaterialParameterType::GPUTextureArray:
                 case MaterialParameterType::GPUTexture:
+                case MaterialParameterType::GPUBufferRaw:
                 case MaterialParameterType::GPUBuffer:
                     stream->Read(id);
                     param->_asObject = id;
@@ -846,6 +852,7 @@ bool MaterialParams::Load(ReadStream* stream)
                 case MaterialParameterType::GPUTextureCube:
                 case MaterialParameterType::GPUTextureArray:
                 case MaterialParameterType::GPUTexture:
+                case MaterialParameterType::GPUBufferRaw:
                 case MaterialParameterType::GPUBuffer:
                     stream->Read(id);
                     param->_asObject = id;
@@ -922,6 +929,7 @@ bool MaterialParams::Load(ReadStream* stream)
                 case MaterialParameterType::GPUTextureCube:
                 case MaterialParameterType::GPUTextureArray:
                 case MaterialParameterType::GPUTexture:
+                case MaterialParameterType::GPUBufferRaw:
                 case MaterialParameterType::GPUBuffer:
                     stream->Read(id);
                     param->_asObject = id;
@@ -1017,6 +1025,7 @@ void MaterialParams::Save(WriteStream* stream)
         case MaterialParameterType::GPUTextureArray:
         case MaterialParameterType::GPUTextureCube:
         case MaterialParameterType::GPUTexture:
+        case MaterialParameterType::GPUBufferRaw:
         case MaterialParameterType::GPUBuffer:
             id = param->_asObject.GetID();
             stream->Write(id);
@@ -1090,6 +1099,7 @@ void MaterialParams::Save(WriteStream* stream, const Array<SerializedMaterialPar
             case MaterialParameterType::GPUTextureCube:
             case MaterialParameterType::GPUTextureArray:
             case MaterialParameterType::GPUTexture:
+            case MaterialParameterType::GPUBufferRaw:
             case MaterialParameterType::GPUBuffer:
                 stream->Write(param.AsGuid);
                 break;

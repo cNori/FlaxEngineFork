@@ -151,6 +151,7 @@ public:
     /// The GPU staging readback buffer used to copy the GPU particles count from the GPU buffers and read them on a CPU.
     /// </summary>
     mutable GPUBuffer* GPUParticlesCountReadback = nullptr;
+    mutable int32 LastGPUParticlesCount = 0;
 
 public:
     /// <summary>
@@ -159,7 +160,7 @@ public:
     ~ParticleSystemInstance();
 
     /// <summary>
-    /// Gets the particles count (total). GPU particles count is read with one frame delay (due to GPU execution).
+    /// Gets the particles count (total). GPU particle count uses the last completed nonblocking readback.
     /// </summary>
     /// <returns>The particles amount.</returns>
     int32 GetParticlesCount() const;

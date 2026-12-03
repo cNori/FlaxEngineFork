@@ -24,6 +24,7 @@ META_CB_END
 DECLARE_GBUFFERDATA_ACCESS(GBuffer)
 
 Texture2D Depth : register(t0);
+Texture3D TransmissionTexture : register(t2);
 #if VOLUMETRIC_FOG
 Texture3D VolumetricFogTexture : register(t1);
 #endif
@@ -41,7 +42,7 @@ float4 PS_Fog(Quad_VS2PS input) : SV_Target0
 
     float skipDistance = 0;
 #if VOLUMETRIC_FOG
-	skipDistance = max(ExponentialHeightFog.VolumetricFogMaxDistance - 100, 0);
+	skipDistance = max(ExponentialHeightFog.VolumetricFogMaxDistance, 0);
 #endif
 
 	// Calculate exponential fog color
@@ -49,9 +50,19 @@ float4 PS_Fog(Quad_VS2PS input) : SV_Target0
 
 #if VOLUMETRIC_FOG
     // Sample volumetric fog and mix it in
-	float4 volumetricFog = SampleVolumetricFog(VolumetricFogTexture, VolumetricFog, worldPos - GBuffer.ViewPos, input.TexCoord, TemporalAAJitter);
+	float4 volumetricFog = SampleVolumetricFog(VolumetricFogTexture, VolumetricFog, viewPos.z, input.TexCoord, TemporalAAJitter);
 	fog = CombineVolumetricFog(fog, volumetricFog);
 #endif
 
 	return fog;
+}
+
+META_PS(true, FEATURE_LEVEL_SM5)
+float4 PS_FogTransmission(Quad_VS2PS input) : SV_Target0
+{
+    float raw=SAMPLE_RT_DEPTH(Depth,input.TexCoord);
+    float3 view=GetViewPos(GetGBufferData(),input.TexCoord,raw);
+    float3 world=mul(float4(view,1),GBuffer.InvViewMatrix).xyz;
+    float4 height=GetExponentialHeightFog(ExponentialHeightFog,world,GBuffer.ViewPos,max(ExponentialHeightFog.VolumetricFogMaxDistance,0),view.z);
+    return float4(SampleVolumeTransmission(TransmissionTexture,VolumetricFog,view.z,input.TexCoord)*height.a,1);
 }

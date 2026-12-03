@@ -23,6 +23,7 @@ PACK_STRUCT(struct DecalMaterialShaderData {
 
 DrawPass DecalMaterialShader::GetDrawModes() const
 {
+    if (EnumHasNoneFlags(_info.GetOutputFlags(), MaterialOutputFlags::Surface)) return DrawPass::None;
     return DrawPass::GBuffer;
 }
 

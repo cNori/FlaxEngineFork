@@ -160,6 +160,7 @@ namespace FlaxEditor.Viewport.Previews
         {
             Task.ViewFlags = ViewFlags.DefaultAssetPreview;
             Task.AllowGlobalCustomPostFx = false;
+            Task.CollectPipelineDebugDraw += CollectPipelineDebugDraw;
 
             Real orbitRadius = 200.0f;
             if (camera is ArcBallCamera arcBallCamera)
@@ -252,6 +253,7 @@ namespace FlaxEditor.Viewport.Previews
         {
             if (IsDisposing)
                 return;
+            Task.CollectPipelineDebugDraw -= CollectPipelineDebugDraw;
             Object.Destroy(ref PreviewLight);
             Object.Destroy(ref EnvProbe);
             Object.Destroy(ref Sky);
@@ -267,11 +269,27 @@ namespace FlaxEditor.Viewport.Previews
             base.OnDestroy();
         }
 
+        private void CollectPipelineDebugDraw(ref RenderContext view, RenderPipelineDebugDrawCategory category)
+        {
+            if (ShowDebugDraw && (view.View.Flags & ViewFlags.DebugDraw) != 0)
+                OnPipelineDebugDraw(GPUDevice.Instance.MainContext, ref view, category);
+        }
+
+        /// <summary>Collects debug data in the context owned by an explicit V2 debug stage.</summary>
+        protected virtual void OnPipelineDebugDraw(GPUContext context, ref RenderContext view, RenderPipelineDebugDrawCategory category)
+        {
+            if (category == RenderPipelineDebugDrawCategory.General)
+            {
+                CustomDebugDraw?.Invoke(context, ref view);
+                OnDebugDraw(context, ref view);
+            }
+        }
+
         /// <inheritdoc />
         public virtual void DrawEditorPrimitives(GPUContext context, ref RenderContext renderContext, GPUTexture target, GPUTexture targetDepth)
         {
             // Draw selected objects debug shapes and visuals
-            if (ShowDebugDraw && (renderContext.View.Flags & ViewFlags.DebugDraw) == ViewFlags.DebugDraw)
+            if (Renderer.GetPipeline() == null && ShowDebugDraw && (renderContext.View.Flags & ViewFlags.DebugDraw) == ViewFlags.DebugDraw)
             {
                 DebugDraw.SetContext(_debugDrawContext);
                 DebugDraw.UpdateContext(_debugDrawContext, 1.0f / Mathf.Max(Engine.FramesPerSecond, 1));

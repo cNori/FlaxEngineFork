@@ -2,15 +2,19 @@
 
 #pragma once
 
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
+
 #include "Engine/Core/Delegate.h"
+#include "Engine/Core/Collections/Dictionary.h"
+#include "Engine/Core/Types/Variant.h"
 #include "Engine/Core/Math/Viewport.h"
 #include "Engine/Core/Collections/Array.h"
 #include "Engine/Platform/CriticalSection.h"
 #include "Engine/Scripting/ScriptingObjectReference.h"
 #include "Engine/Scripting/ScriptingType.h"
 #include "RenderView.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/RenderPipelineDebugDrawData.h"
 
-class RenderCompositor;
 class GPUDevice;
 class GPUContext;
 class GPUTexture;
@@ -22,6 +26,13 @@ struct RenderContext;
 class Camera;
 class Actor;
 class Scene;
+
+/// <summary>Selects the compositor source used by a view.</summary>
+API_ENUM() enum class RenderPipelineViewSource
+{
+    World,
+    EditorWorld,
+};
 
 /// <summary>
 /// Allows to perform custom rendering using graphics pipeline.
@@ -226,6 +237,11 @@ API_ENUM() enum class RenderingUpscaleLocation
 API_CLASS() class FLAXENGINE_API SceneRenderTask : public RenderTask
 {
     DECLARE_SCRIPTING_TYPE(SceneRenderTask);
+private:
+    friend class RenderPipeline;
+    Dictionary<String, Variant> _compositorParameters;
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
 protected:
     class SceneRendering* _customActorsScene = nullptr;
 
@@ -247,16 +263,6 @@ public:
     API_FIELD() bool IsCustomRendering = false;
 
     /// <summary>
-    /// Optional borrowed V2 compositor for this view. Replaces built-in scene rendering
-    /// when assigned. Configure an active pipeline before rendering and keep the
-    /// compositor, pipeline and stages alive until detached.
-    /// </summary>
-    RenderCompositor* CompositorV2 = nullptr;
-
-    /// <summary>Gets the compositor assigned to this view, or null.</summary>
-    API_PROPERTY() RenderCompositor* GetRenderCompositor() const { return CompositorV2; }
-
-    /// <summary>
     /// Marks the next rendered frame as camera cut. Used to clear the temporal effects history and prevent visual artifacts blended from the previous frames.
     /// </summary>
     API_FUNCTION() void CameraCut();
@@ -275,6 +281,9 @@ public:
     /// The scene rendering camera. Can be used to override the rendering view properties based on the current camera setup.
     /// </summary>
     API_FIELD() ScriptingObjectReference<Camera> Camera;
+    /// <summary>Volume selection for views without a Camera actor.</summary>
+    API_FIELD() LayersMask VolumeLayerMask;
+    API_FIELD() ScriptingObjectReference<Actor> VolumeAnchor;
 
     /// <summary>
     /// The render view description.
@@ -358,6 +367,12 @@ public:
     /// </summary>
     API_FIELD() bool AllowGlobalCustomPostFx = true;
 
+    /// <summary>Optional compositor name for this view. Empty or unknown uses the pipeline's active compositor.</summary>
+    API_FIELD() String RenderPipelineCompositor;
+
+    /// <summary>World for game/capture views; EditorWorld for editor viewports. EditorWorld is unavailable in cooked games.</summary>
+    API_FIELD() RenderPipelineViewSource RenderPipelineSource = RenderPipelineViewSource::World;
+
     /// <summary>
     /// The custom set of global postfx to render for all <see cref="SceneRenderTask"/> (applied to tasks that have <see cref="AllowGlobalCustomPostFx"/> turned on).
     /// </summary>
@@ -380,6 +395,13 @@ public:
     /// The action called on view rendering to collect draw calls. It allows to extend rendering pipeline and draw custom geometry non-existing in the scene or custom actors set.
     /// </summary>
     API_EVENT() Delegate<RenderContext&> CollectDrawCalls;
+    /// <summary>Submits selected/scene editor shapes into the requested category.</summary>
+    API_EVENT() Delegate<RenderContext&, RenderPipelineDebugDrawCategory> CollectPipelineDebugDraw;
+#if USE_EDITOR
+    /// <summary>Borrowed debug callback type filter owned by the editor viewport. Null enables all types.</summary>
+    API_FIELD(Attributes="HideInEditor") void* DebugDrawTypeFilter = nullptr;
+#endif
+
 
     /// <summary>
     /// Calls collecting postFx volumes for rendering.

@@ -92,6 +92,7 @@ int32 ParticleSystemInstance::GetParticlesCount() const
 {
     int32 result = 0;
 
+    bool hasGPU = false;
     // CPU particles
     for (const auto& emitter : Emitters)
     {
@@ -99,19 +100,22 @@ int32 ParticleSystemInstance::GetParticlesCount() const
         {
             result += emitter.Buffer->CPU.Count;
         }
+        else if (emitter.Buffer && emitter.Buffer->Mode == ParticlesSimulationMode::GPU) hasGPU = true;
     }
+    if (!hasGPU) return result;
 
     // GPU particles
     if (GPUParticlesCountReadback && GPUParticlesCountReadback->IsAllocated())
     {
-        auto data = static_cast<uint32*>(GPUParticlesCountReadback->Map(GPUResourceMapMode::Read));
+        auto data = static_cast<uint32*>(GPUParticlesCountReadback->Map(GPUResourceMapMode::Read | GPUResourceMapMode::NoWait));
         if (data)
         {
+            LastGPUParticlesCount = 0;
             for (const auto& emitter : Emitters)
             {
                 if (emitter.Buffer && emitter.Buffer->Mode == ParticlesSimulationMode::GPU && emitter.Buffer->GPU.HasValidCount)
                 {
-                    result += *data;
+                    LastGPUParticlesCount += *data;
                 }
                 ++data;
             }
@@ -130,11 +134,12 @@ int32 ParticleSystemInstance::GetParticlesCount() const
         }
     }
 
-    return result;
+    return result + LastGPUParticlesCount;
 }
 
 void ParticleSystemInstance::ClearState()
 {
+    LastGPUParticlesCount = 0;
     Version = 0;
     Time = 0;
     LastUpdateTime = -1;

@@ -3,15 +3,26 @@
 #pragma once
 
 #include "Light.h"
-#include "Engine/Graphics/RendererV2/ILightData.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 /// <summary>
 /// Directional light emits light from direction in space.
 /// </summary>
 API_CLASS(Attributes="ActorContextMenu(\"New/Lights/Directional Light\"), ActorToolbox(\"Lights\")")
-class FLAXENGINE_API DirectionalLight : public LightWithShadow, public ILightData
+class FLAXENGINE_API DirectionalLight : public LightWithShadow
 {
     DECLARE_SCENE_OBJECT(DirectionalLight);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    ~DirectionalLight();
+    void Initialize() override;
+    void OnDeleteObject() override;
+    /// <summary>Appends Flax light data for a registered V2 proxy without scene collection.</summary>
+    void CollectLightData(RenderContext& renderContext);
+
 public:
     /// <summary>
     /// Light source angle (in degrees) that defines its angular diameter. Higher values produce softer shadows. The default value is 0.5357 degrees, which is the angular diameter of the Sun as seen from Earth. Set this to 0 to produce hard shadows with sharp edges.
@@ -63,15 +74,6 @@ public:
 
 public:
     // [LightWithShadow]
-    void Collect(RenderCollectionContext& context) override;
-    RenderLightKind GetILD_Type() const override { return RenderLightKind::Directional; }
-    Vector3 GetILD_Direction() const override { return GetForward(); }
-    ::Color GetILD_Color() const override { return Color; }
-    float GetILD_Intensity() const override { return Brightness; }
-    bool GetILD_CastShadows() const override { return EnumHasAnyFlags(ShadowsMode, ShadowsCastingMode::DynamicOnly); }
-    float GetILD_ShadowStrength() const override { return ShadowsStrength; }
-    Vector3 GetILD_WorldPosition() const override { return GetPosition(); }
-    float GetILD_Range() const override { return MAX_float; }
     void Draw(RenderContextBatch& renderContextBatch) override;
     void Serialize(SerializeStream& stream, const void* otherObj) override;
     void Deserialize(DeserializeStream& stream, ISerializeModifier* modifier) override;

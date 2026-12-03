@@ -37,8 +37,8 @@ private:
             struct
             {
                 uint32 IsLeaf : 1;
-                uint16 TriangleCount : 15;
-                uint16 MeshIndex : 16;
+                uint32 TriangleCount : 31;
+                uint32 MeshIndex;
                 uint32 TriangleIndex;
             } Leaf;
 
@@ -74,7 +74,9 @@ public:
     void Add(Model* model, int32 lodIndex);
 
     // Adds the model geometry for the build to the structure.
+#if COMPILE_WITH_MODEL_TOOL
     void Add(const ModelData* modelData, int32 lodIndex, bool copy = false);
+#endif
 
     // Adds the triangles geometry for the build to the structure.
     void Add(Float3* vb, int32 vertices, void* ib, int32 indices, bool use16BitIndex, bool copy = false);
@@ -97,7 +99,7 @@ public:
         GPUBuffer* BVHBuffer;
         GPUBuffer* VertexBuffer;
         GPUBuffer* IndexBuffer;
-        bool Valid;
+        bool Valid = false;
 
         GPU()
             : BVHBuffer(nullptr)
@@ -110,10 +112,12 @@ public:
             : BVHBuffer(other.BVHBuffer)
             , VertexBuffer(other.VertexBuffer)
             , IndexBuffer(other.IndexBuffer)
+            , Valid(other.Valid)
         {
             other.BVHBuffer = nullptr;
             other.VertexBuffer = nullptr;
             other.IndexBuffer = nullptr;
+            other.Valid = false;
         }
 
         GPU& operator=(GPU other)
@@ -126,6 +130,23 @@ public:
 
         operator bool() const;
     };
+
+    /// <summary>Packed geometry used by model SDF generation.</summary>
+    struct GPUNode
+    {
+        Float3 BoundsMin;
+        uint32 Index;
+        Float3 BoundsMax;
+        int32 Count;
+    };
+    struct GPUData
+    {
+        Array<GPUNode> Nodes;
+        Array<Float3> Vertices;
+        Array<uint32> Indices;
+    };
+    /// <summary>Exports geometry for the model SDF generator. True on failure.</summary>
+    bool ToGPUData(GPUData& data);
 
     // Converts the acceleration structure data to GPU format for raytracing inside a shader.
     GPU ToGPU();

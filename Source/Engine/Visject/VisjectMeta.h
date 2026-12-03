@@ -5,6 +5,9 @@
 #include "Engine/Core/Collections/Array.h"
 #include "Engine/Serialization/Stream.h"
 
+// Parameter buffer-record schema (UTF-8 JSON), retained by compiler/cooker loads.
+#define VISJECT_META_GPU_BUFFER_LAYOUT 14
+
 /// <summary>
 /// Visject metadata container
 /// </summary>

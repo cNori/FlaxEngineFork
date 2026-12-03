@@ -1,6 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Terrain.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "TerrainPatch.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Math/Ray.h"
@@ -40,12 +42,15 @@ Terrain::Terrain(const SpawnParams& params)
 
 Terrain::~Terrain()
 {
+    Renderer::PipelineChanged.Unbind<Terrain, &Terrain::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
     // Cleanup
     _patches.ClearDelete();
 }
 
 void Terrain::UpdateBounds()
 {
+    ++_pipelineGeometryVersion;
     PROFILE_CPU();
     _box = BoundingBox(_transform.Translation);
     for (int32 i = 0; i < _patches.Count(); i++)
@@ -899,6 +904,7 @@ void Terrain::OnDisable()
 
 void Terrain::OnTransformChanged()
 {
+    _pipelineRegistration.UpdateTransform();
     // Base
     Actor::OnTransformChanged();
 
@@ -987,4 +993,26 @@ void Terrain::EndPlay()
 
     // Base
     Actor::EndPlay();
+}
+
+void Terrain::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineTerrainProxy(this) : nullptr);
+}
+void Terrain::Initialize()
+{
+    PhysicsColliderActor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Terrain, &Terrain::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void Terrain::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Terrain, &Terrain::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    PhysicsColliderActor::OnDeleteObject();
 }

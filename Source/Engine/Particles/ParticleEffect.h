@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "Engine/Level/Actor.h"
 #include "Engine/Content/AssetReference.h"
@@ -8,6 +9,8 @@
 #include "Engine/Graphics/RenderTask.h"
 #include "ParticleSystem.h"
 #include "ParticlesSimulation.h"
+
+enum class ParticleDrawTargets : uint8;
 
 /// <summary>
 /// Particle system parameter.
@@ -121,6 +124,16 @@ API_CLASS(Attributes="ActorContextMenu(\"New/Visuals/Particle Effect\"), ActorTo
 class FLAXENGINE_API ParticleEffect : public Actor, IAssetReference
 {
     DECLARE_SCENE_OBJECT(ParticleEffect);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    API_PROPERTY(Attributes="HideInEditor") RenderTransformID GetRenderTransformID() const { return _pipelineRegistration.GetTransformID(); }
+    void Initialize() override;
+    void OnDeleteObject() override;
+    void DrawForPipeline(RenderContextBatch& batch, ParticleDrawTargets targets);
+
 public:
     /// <summary>
     /// The particles simulation update modes.

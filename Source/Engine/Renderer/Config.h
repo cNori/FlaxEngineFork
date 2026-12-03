@@ -42,6 +42,8 @@ GPU_CB_STRUCT(ShaderExponentialHeightFogData {
     float VolumetricFogMaxDistance;
     float DirectionalInscatteringStartDistance;
     float StartDistance;
+    Float4 ScatteringAlbedoIntensity;
+    Float4 ScatteringSettings;
     });
 
 /// <summary>
@@ -49,8 +51,8 @@ GPU_CB_STRUCT(ShaderExponentialHeightFogData {
 /// </summary>
 GPU_CB_STRUCT(ShaderVolumetricFogData {
     Float4 GridSliceParameters;
-    Float2 ScreenSize;
-    Float2 VolumeTexelSize; // Scaled for dithering
+    // Full-view UV = grid UV * XY + ZW. Reuses the former unused screen/dither fields.
+    Float4 ViewUV;
     });
 
 /// <summary>
@@ -90,7 +92,7 @@ GPU_CB_STRUCT(ShaderLightData {
     float FalloffExponent;
     float InverseSquared;
     float RadiusInv;
-    float Dummy0;
+    float Dummy0; // Reserved V2 volume-shadow strength; zero on legacy paths.
     });
 
 /// <summary>

@@ -88,10 +88,31 @@ namespace FlaxEditor.Surface.Archetypes
             /// </summary>
             public void UpdateBoxes()
             {
+                if (Archetype.TypeID == 55)
+                {
+                    if (GetBox(0) == null) return;
+                    int kind = Values.Length > 2 ? System.Math.Clamp((int)Values[2], 0, 2) : 0;
+                    Title = kind == 1 ? "World Output" : kind == 2 ? "Light Output" : "Material Output";
+                    GetBox(15).Visible = kind != 2;
+                    GetBox(13).Visible = kind == 0;
+                    GetBox(11).Visible = kind == 0 && GetBox(11).HasAnyConnection;
+                    GetBox(12).Visible = kind == 0 && GetBox(12).HasAnyConnection;
+                    Resize(210, GetBox(11).Visible || GetBox(12).Visible ? 140 : kind == 0 ? 100 : kind == 1 ? 80 : 60);
+                }
                 // Try get parent material window
                 // Maybe too hacky :D
                 if (!(Surface?.Owner is MaterialWindow materialWindow) || materialWindow.Item == null)
                     return;
+
+                if (Archetype.TypeID == 55)
+                {
+                    materialWindow.FillMaterialInfo(out var outputInfo);
+                    GetBox(0).IsActive = true;
+                    GetBox(15).IsActive = Values.Length < 3 || (int)Values[2] != 2;
+                    GetBox(13).IsActive = (Values.Length < 3 || (int)Values[2] == 0) && (outputInfo.Domain == MaterialDomain.Surface || outputInfo.Domain == MaterialDomain.Terrain ||
+                                          outputInfo.Domain == MaterialDomain.Particle || outputInfo.Domain == MaterialDomain.Deformable);
+                    return;
+                }
 
                 // Layered material
                 if (GetBox(MaterialNodeBoxes.Layer).HasAnyConnection)
@@ -223,12 +244,26 @@ namespace FlaxEditor.Surface.Archetypes
             }
 
             /// <inheritdoc />
+            public override void OnLoading(SurfaceNodeActions action)
+            {
+                if (Archetype.TypeID == 55 && Values.Length < 3)
+                {
+                    Array.Resize(ref Values, 3);
+                    Values[2] = 0;
+                }
+                base.OnLoading(action);
+            }
+            public override void OnValuesChanged()
+            {
+                base.OnValuesChanged();
+                UpdateBoxes();
+            }
             public override void OnSurfaceLoaded(SurfaceNodeActions action)
             {
                 base.OnSurfaceLoaded(action);
 
                 // Fix emissive box (it's a strange error)
-                GetBox(3).CurrentType = new ScriptType(typeof(Float3));
+                if (GetBox(3) != null) GetBox(3).CurrentType = new ScriptType(typeof(Float3));
 
                 UpdateBoxes();
             }
@@ -388,6 +423,7 @@ namespace FlaxEditor.Surface.Archetypes
         /// </summary>
         public static NodeArchetype[] Nodes =
         {
+            ExternalHlslScriptNode.CreateArchetype(),
             new NodeArchetype
             {
                 TypeID = 1,
@@ -414,6 +450,220 @@ namespace FlaxEditor.Surface.Archetypes
                     NodeElementArchetype.Factory.Input(13, "World Displacement", true, typeof(Float3), 13),
                     NodeElementArchetype.Factory.Input(14, "Subsurface Color", true, typeof(Float3), 14),
                 }
+            },
+            new NodeArchetype
+            {
+                TypeID = 60,
+                Title = "Principled BSDF",
+                Description = "Builds the current renderer's lit surface parameters. Connect BSDF to Material Output Surface. OpenPBR and additional lobes can be added separately.",
+                Flags = NodeFlags.MaterialGraph,
+                Size = new Float2(240, 280),
+                DefaultValues = new object[] { new Float3(0.8f), 1, (int)MaterialShadingModel.Lit, 0.0f, 0.5f, 0.5f, 1.0f, new Float3(0, 0, 1), 1.0f, Float3.Zero, 1.0f, 1.0f, Float3.Zero },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Output(1, "BSDF", typeof(void), 0),
+                    NodeElementArchetype.Factory.Input(1, "Base Color", true, typeof(Float3), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Mask", true, typeof(float), 2, 10),
+                    NodeElementArchetype.Factory.Input(3, "Emission", true, typeof(Float3), 3, 9),
+                    NodeElementArchetype.Factory.Input(4, "Metallic", true, typeof(float), 4, 3),
+                    NodeElementArchetype.Factory.Input(5, "Specular", true, typeof(float), 5, 4),
+                    NodeElementArchetype.Factory.Input(6, "Roughness", true, typeof(float), 6, 5),
+                    NodeElementArchetype.Factory.Input(7, "Ambient Occlusion", true, typeof(float), 7, 6),
+                    NodeElementArchetype.Factory.Input(8, "Normal", true, typeof(Float3), 8, 7),
+                    NodeElementArchetype.Factory.Input(9, "Alpha", true, typeof(float), 9, 8),
+                    NodeElementArchetype.Factory.Input(10, "Refraction", true, typeof(float), 10, 11),
+                    NodeElementArchetype.Factory.Input(11, "Subsurface Color", true, typeof(Float3), 14, 12),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 61, Title = "Emission",
+                Description = "Builds an emission shader parameter block. Color times Strength is emitted independently of scene lighting.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 70),
+                DefaultValues = new object[] { Float3.One, 1.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Input(1, "Color", true, typeof(Float3), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Strength", true, typeof(float), 2, 1),
+                    NodeElementArchetype.Factory.Output(1, "Shader", typeof(void), 0),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 62, Title = "Transparent BSDF",
+                Description = "Builds a clear transparent shader. Mix with another shader to control coverage; use Dithered or Blended in material settings. Colored transmission and refraction are separate features.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 50),
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Output(1, "BSDF", typeof(void), 0),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 63, Title = "Add Shader",
+                Description = "Adds color and emission contributions into one final material parameter block. Scattering properties are combined using surface coverage. This does not create separate rendering passes.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 70),
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Input(1, "A", true, typeof(void), 1),
+                    NodeElementArchetype.Factory.Input(2, "B", true, typeof(void), 2),
+                    NodeElementArchetype.Factory.Output(1, "Shader", typeof(void), 3),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 64, Title = "Volume",
+                Description = "Builds volume color, density and emission parameters for Material Output Volume. Density is independent of surface alpha and can exceed one.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(240, 110),
+                DefaultValues = new object[] { new Float3(0.5f), 1.0f, Float3.Zero, 1.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Output(1, "Volume", typeof(void), 0),
+                    NodeElementArchetype.Factory.Input(1, "Color", true, typeof(Float3), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Density", true, typeof(float), 2, 1),
+                    NodeElementArchetype.Factory.Input(3, "Emission", true, typeof(Float3), 3, 2),
+                    NodeElementArchetype.Factory.Input(4, "Emission Strength", true, typeof(float), 4, 3),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 66, Title = "Volume Boundary",
+                AlternativeTitles = new[] { "Volume Edge Fade", "Distance Inside Volume", "Mesh Volume SDF" },
+                Description = "Distance inward from this mesh volume's surface, in world centimetres. Fade is zero at the surface and reaches one at Fade Depth or deeper. Uses the mesh SDF, so it follows arbitrary volume shapes. Connect to the Volume shader, optionally multiplied by noise and density strength.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(270, 65),
+                DefaultValues = new object[] { 10.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Fade Depth (cm)", true, typeof(float), 0, 0),
+                    NodeElementArchetype.Factory.Output(1, "Distance Inside (cm)", typeof(float), 1),
+                    NodeElementArchetype.Factory.Output(2, "Fade", typeof(float), 2),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 65, Title = "Unlit",
+                Description = "Outputs color and alpha independently of lighting. The same shader node works in GUI and 3D material targets.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 70),
+                DefaultValues = new object[] { Float3.One, 1.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Output(1, "Shader", typeof(void), 0),
+                    NodeElementArchetype.Factory.Input(1, "Color", true, typeof(Float3), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Alpha", true, typeof(float), 2, 1),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 54,
+                Title = "Legacy Surface BSDF",
+                Description = "Builds a surface shader using the current Flax material model. Connect BSDF to Material Output Surface.",
+                Flags = NodeFlags.MaterialGraph | NodeFlags.NoSpawnViaGUI,
+                Size = new Float2(240, 280),
+                DefaultValues = new object[] { new Float3(0.8f), 1, (int)MaterialShadingModel.Lit },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Output(1, "BSDF", typeof(void), 0),
+                    NodeElementArchetype.Factory.Input(1, "Base Color", true, typeof(Float3), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Mask", true, typeof(float), 2),
+                    NodeElementArchetype.Factory.Input(3, "Emission", true, typeof(Float3), 3),
+                    NodeElementArchetype.Factory.Input(4, "Metallic", true, typeof(float), 4),
+                    NodeElementArchetype.Factory.Input(5, "Specular", true, typeof(float), 5),
+                    NodeElementArchetype.Factory.Input(6, "Roughness", true, typeof(float), 6),
+                    NodeElementArchetype.Factory.Input(7, "Ambient Occlusion", true, typeof(float), 7),
+                    NodeElementArchetype.Factory.Input(8, "Normal", true, typeof(Float3), 8),
+                    NodeElementArchetype.Factory.Input(9, "Alpha", true, typeof(float), 9),
+                    NodeElementArchetype.Factory.Input(10, "Refraction", true, typeof(float), 10),
+                    NodeElementArchetype.Factory.Input(11, "Subsurface Color", true, typeof(Float3), 14),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 55,
+                Title = "Material Output",
+                Description = "Outputs a surface shader and separate geometry displacement. Shader nodes can optionally run an execution chain before evaluating their inputs.",
+                Create = (id, context, arch, groupArch) => new SurfaceNodeMaterial(id, context, arch, groupArch),
+                Flags = NodeFlags.MaterialGraph | NodeFlags.NoRemove | NodeFlags.NoSpawnViaGUI | NodeFlags.NoSpawnViaPaste | NodeFlags.NoCloseButton | NodeFlags.VariableValuesSize,
+                Size = new Float2(210, 110),
+                // Preserve the geometry semantics recorded by the legacy converter.
+                DefaultValues = new object[] { true, false, 0 },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.ComboBox(0, 0, 190, 2, new[] {"Material", "World", "Light"}),
+                    NodeElementArchetype.Factory.Input(1, "Surface", true, typeof(void), 0),
+                    NodeElementArchetype.Factory.Input(2, "Volume", true, typeof(void), 15),
+                    NodeElementArchetype.Factory.Input(3, "Displacement", true, typeof(Float3), 13),
+                    NodeElementArchetype.Factory.Input(4, "Legacy Position Offset", true, typeof(Float3), 11),
+                    NodeElementArchetype.Factory.Input(5, "Legacy Tessellation", true, typeof(float), 12),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 56,
+                Title = "Material Entry",
+                Description = "Begins an execution chain for a shader invocation. Finish Then/Completed at the shader node optional Execute input.",
+                Flags = NodeFlags.MaterialGraph,
+                Size = new Float2(170, 30),
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Output(0, "Execute", typeof(MaterialExecutionFlow), 0, true),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 57, Title = "Vector Displacement",
+                Description = "Scales a displacement vector. An optional execution chain runs before the vector is evaluated.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 70),
+                DefaultValues = new object[] { Float3.Zero, 1.0f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Input(1, "Vector", true, typeof(Float3), 0, 0),
+                    NodeElementArchetype.Factory.Input(2, "Scale", true, typeof(float), 1, 1),
+                    NodeElementArchetype.Factory.Output(1, "Displacement", typeof(Float3), 2),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 58, Title = "Shader Properties",
+                Description = "Reads fields from one cached shader result. Reading several properties does not execute the shader again.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(200, 240),
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Shader", true, typeof(void), 0),
+                    NodeElementArchetype.Factory.Output(0, "Color", typeof(Float3), 1),
+                    NodeElementArchetype.Factory.Output(1, "Normal", typeof(Float3), 8),
+                    NodeElementArchetype.Factory.Output(2, "Metallic", typeof(float), 4),
+                    NodeElementArchetype.Factory.Output(3, "Roughness", typeof(float), 6),
+                    NodeElementArchetype.Factory.Output(4, "Specular", typeof(float), 5),
+                    NodeElementArchetype.Factory.Output(5, "Emission", typeof(Float3), 3),
+                    NodeElementArchetype.Factory.Output(6, "Alpha", typeof(float), 9),
+                    NodeElementArchetype.Factory.Output(7, "Ambient Occlusion", typeof(float), 7),
+                    NodeElementArchetype.Factory.Output(8, "Mask", typeof(float), 2),
+                    NodeElementArchetype.Factory.Output(9, "Refraction", typeof(float), 10),
+                    NodeElementArchetype.Factory.Output(10, "Subsurface Color", typeof(Float3), 14),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 59, Title = "Mix Shader",
+                Description = "Evaluates shader A, then shader B, then blends their current material-model properties. Optional execution runs first.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 90),
+                DefaultValues = new object[] { 0.5f },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute (optional)", true, typeof(MaterialExecutionFlow), 15),
+                    NodeElementArchetype.Factory.Input(1, "Factor", true, typeof(float), 0, 0),
+                    NodeElementArchetype.Factory.Input(2, "A", true, typeof(void), 1),
+                    NodeElementArchetype.Factory.Input(3, "B", true, typeof(void), 2),
+                    NodeElementArchetype.Factory.Output(1, "Shader", typeof(void), 3),
+                },
             },
             new NodeArchetype
             {

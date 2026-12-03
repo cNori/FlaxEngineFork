@@ -45,7 +45,7 @@ public:
 
     MaterialComplexityMaterialShader();
     void DebugOverrideDrawCallsMaterial(RenderContext& renderContext);
-    void Draw(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer);
+    void Draw(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer, GPUTextureView* output = nullptr);
 
 private:
 

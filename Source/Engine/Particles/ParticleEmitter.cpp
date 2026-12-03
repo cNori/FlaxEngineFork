@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "ParticleEmitter.h"
+#include "Engine/Content/Assets/MaterialBase.h"
 #include "ParticleSystem.h"
 #include "ParticleEffect.h"
 #include "Particles.h"
@@ -35,12 +36,36 @@
 #include "Engine/Utilities/Encryption.h"
 #endif
 
-REGISTER_BINARY_ASSET_WITH_UPGRADER(ParticleEmitter, "FlaxEngine.ParticleEmitter", ShaderAssetUpgrader, false);
+REGISTER_BINARY_ASSET_WITH_UPGRADER(ParticleEmitter, "FlaxEngine.ParticleEmitter", ShaderAssetUpgrader, true);
 
 ParticleEmitter::ParticleEmitter(const SpawnParams& params, const AssetInfo* info)
     : ShaderAssetTypeBase<BinaryAsset>(params, info)
     , GraphExecutorCPU(Graph)
 {
+}
+
+bool ParticleEmitter::init(AssetInitData& initData)
+{
+    // Runtime CPU emitters have no stored GPU shader header.
+    if (IsVirtual() && initData.CustomData.Length() == 0)
+    {
+        Platform::MemoryClear(&_shaderHeader, sizeof(_shaderHeader));
+        return false;
+    }
+    return ShaderAssetTypeBase<BinaryAsset>::init(initData);
+}
+
+void ParticleEmitter::InitAsVirtual()
+{
+    ShaderAssetTypeBase<BinaryAsset>::InitAsVirtual();
+    Graph.CreateDefault();
+    Capacity = 1000;
+    SimulationMode = ParticlesSimulationMode::CPU;
+    SimulationSpace = ParticlesSimulationSpace::Local;
+    EnablePooling = false;
+    UseAutoBounds = true;
+    IsUsingLights = false;
+    CustomBounds = BoundingBox(Vector3(-1000), Vector3(1000));
 }
 
 ParticleEffect* ParticleEmitter::Spawn(Actor* parent, const Transform& transform, float duration, bool autoDestroy)
@@ -156,10 +181,17 @@ Asset::LoadResult ParticleEmitter::load()
     }
     if (SimulationMode == ParticlesSimulationMode::GPU)
     {
-        // Downgrade to CPU simulation if no GPU support for that
-        if (IsUsingLights || Graph.RibbonRenderingModules.HasItems() || Graph.UsesVolumetricFogRendering)
+        bool surfaceGeometry = false;
+        for (const auto* module : Graph.RenderModules)
         {
-            // Downgrade to CPU simulation for ribbons (no GPU support for that)
+            const int32 slot = module->TypeID == 400 ? 0 : module->TypeID == 403 ? 1 : -1;
+            auto* material = slot >= 0 ? (MaterialBase*)module->Assets[slot].Get() : nullptr;
+            surfaceGeometry |= material && material->IsSurface();
+        }
+        // Surface geometry and SDF volumes use the CPU stream in Renderer V2.
+        if (IsUsingLights || Graph.RibbonRenderingModules.HasItems() || Graph.UsesVolumetricRendering || surfaceGeometry)
+        {
+            // Keep rendering modules on a simulation backend that can supply their data.
             SimulationMode = ParticlesSimulationMode::CPU;
         }
     }

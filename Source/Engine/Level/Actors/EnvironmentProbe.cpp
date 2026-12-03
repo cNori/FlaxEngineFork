@@ -1,6 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "EnvironmentProbe.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Platform/FileSystem.h"
 #include "Engine/Graphics/RenderView.h"
 #include "Engine/Graphics/RenderTask.h"
@@ -33,7 +36,31 @@ EnvironmentProbe::EnvironmentProbe(const SpawnParams& params)
 
 EnvironmentProbe::~EnvironmentProbe()
 {
+    Renderer::PipelineChanged.Unbind<EnvironmentProbe, &EnvironmentProbe::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
     SAFE_DELETE_GPU_RESOURCE(_probeTexture);
+}
+
+void EnvironmentProbe::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineReflectionProbeProxy(this) : nullptr);
+}
+void EnvironmentProbe::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<EnvironmentProbe, &EnvironmentProbe::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void EnvironmentProbe::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<EnvironmentProbe, &EnvironmentProbe::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
 }
 
 float EnvironmentProbe::GetRadius() const

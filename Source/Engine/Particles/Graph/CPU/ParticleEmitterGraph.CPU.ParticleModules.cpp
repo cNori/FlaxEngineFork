@@ -2,6 +2,8 @@
 
 #include "ParticleEmitterGraph.CPU.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Particles/ParticleEffect.h"
+#include "Engine/Particles/ParticleEmitter.h"
 #include "Engine/Core/Math/Vector2.h"
 #include "Engine/Core/Math/Vector3.h"
 #include "Engine/Core/Math/Vector4.h"
@@ -75,6 +77,22 @@ int32 ParticleEmitterGraphCPUExecutor::ProcessSpawnModule(int32 index)
     {
         const float rate = Math::Max((float)TryGetValue(node->GetBox(0), node->Values[2]), 0.0f);
         spawnCount += rate * context.DeltaTime;
+        break;
+    }
+    // A finite count over a time interval. No fractional-rate drift at the end.
+    case 104:
+    {
+        const int32 count = Math::Max(node->Values[2].AsInt, 0);
+        const double begin = node->Values[3].AsFloat, end = node->Values[4].AsFloat;
+        const double now = context.Data->Time, previous = now - context.DeltaTime;
+        const auto scheduled = [&](double time) -> int32
+        {
+            if (end <= begin) return time > begin ? count : 0;
+            if (time >= end) return count;
+            if (time <= begin) return 0;
+            return (int32)Math::Floor((time - begin) * count / (end - begin));
+        };
+        spawnCount += Math::Max(scheduled(now) - scheduled(previous), 0);
         break;
     }
     // Single Burst

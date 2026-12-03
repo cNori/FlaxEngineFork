@@ -35,6 +35,7 @@ namespace FlaxEditor.Gizmo
         /// <inheritdoc />
         public EditorPrimitives()
         {
+            PipelineCategory = RenderPipelineOverlayCategory.Gizmos;
             Order = 100;
         }
 

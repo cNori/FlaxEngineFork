@@ -1,8 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "PointLight.h"
-#include "Engine/Graphics/RendererV2/RenderCollectionContext.h"
-#include "Engine/Graphics/RendererV2/RenderCompositor.h"
+#include "Engine/Renderer/RendererV2/RendererTypes/LightEmissionRenderer.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Content/Deprecated.h"
 #include "Engine/Graphics/RenderBuffers.h"
 #include "Engine/Graphics/RenderTask.h"
@@ -25,6 +26,11 @@ PointLight::PointLight(const SpawnParams& params)
     _direction = Float3::Forward;
     _sphere = BoundingSphere(Vector3::Zero, _radius);
     BoundingBox::FromSphere(_sphere, _box);
+}
+
+void PointLight::RefreshLightShader()
+{
+    LightEmissionRenderer::Invalidate(LightShader.Get());
 }
 
 float PointLight::ComputeBrightness() const
@@ -84,15 +90,13 @@ void PointLight::OnTransformChanged()
     UpdateBounds();
 }
 
-void PointLight::Collect(RenderCollectionContext& context)
-{
-    if (context.Compositor)
-        context.Compositor->SubmitLight(context.Pipeline, this);
-}
-
 void PointLight::Draw(RenderContextBatch& renderContextBatch)
 {
-    const RenderContext& renderContext = renderContextBatch.GetMainContext();
+    CollectLightData(renderContextBatch.GetMainContext());
+}
+
+void PointLight::CollectLightData(RenderContext& renderContext)
+{
     float brightness = ComputeBrightness();
     AdjustBrightness(renderContext.View, brightness);
     Float3 position;
@@ -129,6 +133,13 @@ void PointLight::Draw(RenderContextBatch& renderContextBatch)
         data.ContactShadowsLength = ContactShadowsLength;
         data.IndirectLightingIntensity = IndirectLightingIntensity;
         data.IESTexture = IESTexture ? IESTexture->GetTexture() : nullptr;
+        data.EmissionMaterial = LightShader.Get();
+        data.EmissionColor = Color.ToFloat3();
+        data.EmissionPower = ComputeBrightness() * Color.A;
+        data.EmissionPosition = (Float3)GetPosition();
+        data.EmissionScale = brightness * Color.A / Math::Max(data.EmissionPower, ZeroTolerance);
+        Float3::Transform(Float3::Right, GetOrientation(), data.EmissionRight);
+        Float3::Transform(Float3::Up, GetOrientation(), data.EmissionUp);
         data.StaticFlags = GetStaticFlags();
         data.ID = GetID();
         data.ScreenSize = Math::Min(1.0f, Math::Sqrt(RenderTools::ComputeBoundsScreenRadiusSquared(position, (float)_sphere.Radius, renderContext.View)));
@@ -194,6 +205,7 @@ void PointLight::Serialize(SerializeStream& stream, const void* otherObj)
 
     SERIALIZE_MEMBER(Radius, _radius);
     SERIALIZE(IESTexture);
+    SERIALIZE(LightShader);
     SERIALIZE(SourceRadius);
     SERIALIZE(SourceLength);
     SERIALIZE(FallOffExponent);
@@ -209,6 +221,7 @@ void PointLight::Deserialize(DeserializeStream& stream, ISerializeModifier* modi
 
     DESERIALIZE_MEMBER(Radius, _radius);
     DESERIALIZE(IESTexture);
+    DESERIALIZE(LightShader);
     DESERIALIZE(SourceRadius);
     DESERIALIZE(SourceLength);
     DESERIALIZE(FallOffExponent);
@@ -228,4 +241,31 @@ void PointLight::Deserialize(DeserializeStream& stream, ISerializeModifier* modi
 bool PointLight::IntersectsItself(const Ray& ray, Real& distance, Vector3& normal)
 {
     return CollisionsHelper::RayIntersectsSphere(ray, _sphere, distance, normal);
+}
+
+PointLight::~PointLight()
+{
+    Renderer::PipelineChanged.Unbind<PointLight, &PointLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
+}
+void PointLight::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineLightProxy(this) : nullptr);
+}
+void PointLight::Initialize()
+{
+    LightWithShadow::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<PointLight, &PointLight::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void PointLight::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<PointLight, &PointLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    LightWithShadow::OnDeleteObject();
 }

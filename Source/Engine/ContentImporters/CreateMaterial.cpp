@@ -155,7 +155,7 @@ CreateAssetResult CreateMaterial::Create(CreateAssetContext& context)
         shaderHeader.Material.Info = options.Info;
 
         // Generate Visject Surface with custom material properties setup
-        auto layer = MaterialLayer::CreateDefault(context.Data.Header.ID);
+        auto layer = MaterialLayer::CreateDefault(context.Data.Header.ID, true);
         if (context.AllocateChunk(SHADER_FILE_CHUNK_VISJECT_SURFACE))
             return CreateAssetResult::CannotAllocateChunk;
         layer->Graph.Nodes.EnsureCapacity(32);

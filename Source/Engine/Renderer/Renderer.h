@@ -3,6 +3,8 @@
 #pragma once
 
 #include "Engine/Scripting/ScriptingObject.h"
+#include "Engine/Content/JsonAssetReference.h"
+#include "RendererV2/RenderPipeline.h"
 
 class GPUContext;
 class GPUTexture;
@@ -21,15 +23,28 @@ API_CLASS(Static) class FLAXENGINE_API Renderer
 {
     DECLARE_SCRIPTING_TYPE_NO_SPAWN(Renderer);
 public:
-    /// <summary>
-    /// The active pipeline
-    /// </summary>
-    static JsonAssetReference<RenderPipeline> Pipeline;
+
+    API_FIELD() static JsonAssetReference<RenderPipeline> PipelineAsset;
+    static ScriptingObjectReference<RenderPipeline> Pipeline;
+
+    /// <summary>Resolves and initializes the current asset instance after loading or script reload.</summary>
+    API_FUNCTION() static RenderPipeline* GetPipeline();
+
+    /// <summary>Notifies producers to register proxies with the replacement runtime pipeline.</summary>
+    static Delegate<RenderPipeline*> PipelineChanged;
+
+    API_FIELD() static JsonAssetReference<RenderPipeline> LightmapBakerPipelineAsset;
+    static ScriptingObjectReference<RenderPipeline> LightmapBakerPipeline;
+    static RenderPipeline* GetLightmapBakerPipeline();
+
 
     /// <summary>
     /// Determines whether the scene rendering system is ready (all shaders are loaded and helper resources are ready).
     /// </summary>
     static bool IsReady();
+
+    /// <summary>Initializes shared diagnostic helpers lazily for custom pipelines and registers their shutdown cleanup.</summary>
+    static bool PrepareDebugPasses();
 
     /// <summary>
     /// Performs rendering for the input task.

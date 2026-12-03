@@ -257,7 +257,7 @@ public:
         }
         else
         {
-            EnsureCapacity(size, preserveContents);
+            EnsureCapacity(size);
             Memory::ConstructItems(_allocation.Get() + _count, size - static_cast<int32>(_count));
         }
         _count = size;

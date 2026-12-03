@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "SpriteRender.h"
 #include "Engine/Core/Types/Variant.h"
@@ -233,4 +235,27 @@ void SpriteRender::OnTransformChanged()
     BoundingBox::FromSphere(_sphere, _box);
     if (_sceneRenderingKey != -1)
         GetSceneRendering()->UpdateActor(this, _sceneRenderingKey);
+}
+
+void SpriteRender::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<SpriteRender, &SpriteRender::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+void SpriteRender::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineSpriteRenderProxy(this) : nullptr);
+}
+void SpriteRender::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<SpriteRender, &SpriteRender::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

@@ -5,7 +5,7 @@
 #include "Engine/Platform/Defines.h"
 
 // Maximum amount of binded render targets at the same time
-#define GPU_MAX_RT_BINDED 6
+#define GPU_MAX_RT_BINDED 8
 
 // Maximum amount of binded shader resources at the same time
 #define GPU_MAX_SR_BINDED 32

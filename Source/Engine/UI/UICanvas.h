@@ -23,6 +23,7 @@ protected:
     // [Actor]
     void OnBeginPlay() override;
     void OnEndPlay() override;
+    void OnDeleteObject() override;
     void OnParentChanged() override;
     void OnEnable() override;
     void OnDisable() override;

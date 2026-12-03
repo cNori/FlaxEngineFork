@@ -79,6 +79,9 @@ namespace FlaxEditor.Surface
     [HideInEditor]
     public sealed class NodeArchetype : ICloneable
     {
+        /// <summary>Optional measured content layout; null preserves legacy layout.</summary>
+        public NodeContentLayout ContentLayout;
+
         /// <summary>
         /// Create custom node callback.
         /// </summary>
@@ -218,6 +221,7 @@ namespace FlaxEditor.Surface
             return new NodeArchetype
             {
                 TypeID = TypeID,
+                ContentLayout = ContentLayout,
                 Create = Create,
                 IsInputCompatible = IsInputCompatible,
                 IsOutputCompatible = IsOutputCompatible,

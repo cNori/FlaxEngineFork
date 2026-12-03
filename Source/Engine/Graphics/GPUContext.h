@@ -581,6 +581,10 @@ public:
     /// <returns>Unique identifier of the query used to EndQuery and then GetQueryResult to read the query result data.</returns>
     virtual uint64 BeginQuery(GPUQueryType type) = 0;
 
+    /// <summary>Condition subsequent draws on a current binary occlusion query. Zero disables. Unsupported backends return false and draw conservatively.</summary>
+    virtual bool SetDrawPredicate(uint64 queryID) { return false; }
+    virtual uint64 GetDrawPredicate() const { return 0; }
+
     /// <summary>
     /// Ends the GPU query. Use GPUDevice::GetQueryResult to read the results back.
     /// </summary>

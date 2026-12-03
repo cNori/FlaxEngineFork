@@ -36,6 +36,10 @@ struct GeometryData
 	float4 WorldTangent : TEXCOORD5;
 	float3 PrevWorldPosition : TEXCOORD7;
 	nointerpolation uint ObjectIndex : TEXCOORD8;
+#if MATERIAL_WIREFRAME_NODE
+    float3 TriangleBarycentrics : TEXCOORD9;
+    nointerpolation float3 TriangleHeights : TEXCOORD10;
+#endif
 };
 
 float3 DecodeNormal(float4 normalMap)
@@ -86,10 +90,31 @@ struct MaterialInput
 	float3 PreSkinnedNormal;
 	uint ObjectIndex;
 	ObjectData Object;
+#if MATERIAL_WIREFRAME_NODE
+    float3 TriangleBarycentrics;
+    float3 TriangleHeights;
+#endif
+#if MATERIAL_VOLUME_BOUNDARY
+    float VolumeSignedDistance;
+#endif
+#if MATERIAL_VOLUME_PARTICLES
+    uint ParticleIndex;
+#endif
 #if USE_CUSTOM_VERTEX_INTERPOLATORS
 	float4 CustomVSToPS[CUSTOM_VERTEX_INTERPOLATORS_COUNT];
 #endif
 };
+
+#if MATERIAL_VOLUME_PARTICLES
+uint GetParticleUint(uint particleIndex, int offset);
+int GetParticleInt(uint particleIndex, int offset);
+float GetParticleFloat(uint particleIndex, int offset);
+float2 GetParticleVec2(uint particleIndex, int offset);
+float3 GetParticleVec3(uint particleIndex, int offset);
+float4 GetParticleVec4(uint particleIndex, int offset);
+float3 TransformParticlePosition(float3 position);
+float3 TransformParticleVector(float3 direction);
+#endif
 
 // Map access to the main texure coordinate channel as UV0
 #define TexCoord TexCoords[0]
@@ -111,6 +136,10 @@ MaterialInput GetGeometryMaterialInput(GeometryData geometry)
 #endif
 	output.TBN = CalcTangentBasis(geometry.WorldNormal, geometry.WorldTangent);
 	output.ObjectIndex = geometry.ObjectIndex;
+#if MATERIAL_WIREFRAME_NODE
+    output.TriangleBarycentrics=geometry.TriangleBarycentrics;
+    output.TriangleHeights=geometry.TriangleHeights;
+#endif
 	return output;
 }
 
@@ -276,6 +305,25 @@ float4 GetVertexColor(MaterialInput input)
 
 @8
 
+#if MATERIAL_WIREFRAME_NODE
+float MaterialWireframe(MaterialInput input,float size,bool pixelSize)
+{
+    if(size<=0)return 0;
+    float3 b=input.TriangleBarycentrics;
+    if(pixelSize)
+    {
+        float3 gradient=sqrt(ddx(b)*ddx(b)+ddy(b)*ddy(b));
+        float3 distances=b/max(gradient,1e-8);
+        float distance=min(distances.x,min(distances.y,distances.z));
+        return 1-smoothstep(max(size*.5-.5,0),size*.5+.5,distance);
+    }
+    float3 distances=b*input.TriangleHeights;
+    float distance=min(distances.x,min(distances.y,distances.z));
+    float aa=max(fwidth(distance)*.5,1e-6);
+    return 1-smoothstep(max(size*.5-aa,0),size*.5+aa,distance);
+}
+#endif
+
 // Get material properties function (for vertex shader)
 Material GetMaterialVS(MaterialInput input)
 {
@@ -323,7 +371,7 @@ META_VS_IN_ELEMENT(COLOR,    0, R8G8B8A8_UNORM,    2, 0,     PER_VERTEX, 0, USE_
 META_VS_IN_ELEMENT(ATTRIBUTE,0, R32_UINT,          3, 0,     PER_INSTANCE, 1, USE_INSTANCING)
 VertexOutput VS(ModelInput input)
 {
-	VertexOutput output;
+	VertexOutput output = (VertexOutput)0;
 
 	// Load object data
 #if USE_INSTANCING
@@ -472,7 +520,7 @@ META_VS_IN_ELEMENT(BLENDWEIGHTS, 0, R16G16B16A16_FLOAT,0, ALIGN, PER_VERTEX, 0, 
 META_VS_IN_ELEMENT(ATTRIBUTE,    0, R32_UINT,          3, 0,     PER_INSTANCE, 1, USE_INSTANCING)
 VertexOutput VS_Skinned(ModelInput_Skinned input)
 {
-	VertexOutput output;
+	VertexOutput output = (VertexOutput)0;
 
 	// Load object data
 #if USE_INSTANCING
@@ -568,6 +616,18 @@ void ClipLODTransition(MaterialInput input)
 META_PS(true, FEATURE_LEVEL_ES2)
 void PS_Depth(PixelInput input)
 {
+#if MATERIAL_EEVEE_SETTINGS
+    if (ViewPadding0 > 0.5)
+    {
+#if !MATERIAL_OPAQUE_SHADOWS
+        MaterialInput shadowInput = GetMaterialInput(input);
+        Material shadowMaterial = GetMaterialPS(shadowInput);
+        clip(shadowMaterial.Mask * shadowMaterial.Opacity - MaterialDitherThreshold(input.Position.xy, shadowInput.WorldPosition));
+#endif
+        return;
+    }
+#endif
+
 	MaterialInput materialInput = GetMaterialInput(input);
 #if USE_DITHERED_LOD_TRANSITION
 	ClipLODTransition(materialInput);

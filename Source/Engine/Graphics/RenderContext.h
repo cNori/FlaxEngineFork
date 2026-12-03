@@ -11,6 +11,9 @@
 class RenderBuffers;
 class RenderList;
 class SceneRenderTask;
+struct RenderPipelineShadowData;
+struct RenderPipelineLightVisibility;
+class IRenderPipelineWorldScene;
 
 /// <summary>
 /// The high-level renderer context. Used to collect the draw calls for the scene rendering. Can be used to perform a custom rendering.
@@ -48,6 +51,17 @@ API_STRUCT(NoDefault) struct FLAXENGINE_API RenderContext
     /// The GPU access locking critical section to protect data access when performing multi-threaded rendering.
     /// </summary>
     static CriticalSection GPULocker;
+
+    // Borrowed V2 shadow resources for forward material binding during this draw only.
+    const RenderPipelineShadowData* ForwardShadows = nullptr;
+    const RenderPipelineLightVisibility* LightVisibility = nullptr;
+    uint64 DrawVisibilityQuery = 0;
+    // Distinguishes shadow maps from camera depth prepasses for material alpha/culling.
+    bool IsShadowPass = false;
+    // Depth-tested V2 closure evaluation after shadow preparation.
+    bool IsMaterialShadingPass = false;
+    // Borrowed explicit world inputs for a Renderer V2 stage.
+    IRenderPipelineWorldScene* WorldScene = nullptr;
 
     RenderContext() = default;
     RenderContext(SceneRenderTask* task) noexcept;

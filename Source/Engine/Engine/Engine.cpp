@@ -28,6 +28,7 @@
 #include "Engine/Graphics/RenderTask.h"
 #include "Engine/Platform/CPUInfo.h"
 #include "Engine/Profiler/Profiler.h"
+#include "Engine/Profiler/ProfilingTools.h"
 #include "Engine/Threading/TaskGraph.h"
 #if USE_EDITOR
 #include "Editor/Editor.h"
@@ -243,6 +244,10 @@ void Engine::OnLoop()
     {
         OnDraw();
         Time::OnEndDraw();
+#if COMPILE_WITH_PROFILER
+        // Snapshot only after all frame callbacks and their root profiling scopes have ended.
+        ProfilingTools::EndFrame(time);
+#endif
     }
 }
 

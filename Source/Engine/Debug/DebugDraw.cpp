@@ -1,10 +1,15 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Level/Actors/Light.h"
+#include "Engine/Level/Actors/PointLight.h"
+#include "Engine/Level/Actors/SpotLight.h"
+#include "Engine/Level/Actors/DirectionalLight.h"
 
 #if COMPILE_WITH_DEBUG_DRAW
 
 #include "DebugDraw.h"
 #include "Engine/Engine/Time.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Collections/HashSet.h"
 #include "Engine/Level/SceneQuery.h"
 #include "Engine/Engine/EngineService.h"
 #include "Engine/Content/Content.h"
@@ -777,6 +782,11 @@ void DebugDraw::UpdateContext(void* context, float deltaTime)
     ((DebugDrawContext*)context)->DebugDrawDepthTest.Update(deltaTime);
 }
 
+void* DebugDraw::GetContext()
+{
+    return Context == &GlobalContext ? nullptr : Context;
+}
+
 void DebugDraw::SetContext(void* context)
 {
     Context = context ? (DebugDrawContext*)context : &GlobalContext;
@@ -787,6 +797,106 @@ bool DebugDraw::CanClear(void* context)
     if (!context)
         context = &GlobalContext;
     return ((DebugDrawContext*)context)->Count() != 0;
+}
+
+namespace
+{
+    void TranslatePrimitive(DebugLine& p, const Float3& d) { p.Start += d; p.End += d; }
+    void TranslatePrimitive(Vertex& p, const Float3& d) { p.Position += d; }
+    void TranslatePrimitive(DebugTriangle& p, const Float3& d) { p.V0 += d; p.V1 += d; p.V2 += d; }
+    void TranslatePrimitive(DebugGeometryBuffer& p, const Float3& d) { p.Transform.SetTranslation(p.Transform.GetTranslation() + d); }
+    void TranslatePrimitive(DebugText3D& p, const Float3& d) { p.Transform.Translation += d; }
+    void TranslatePrimitive(DebugText2D&, const Float3&) {}
+    template<typename T> void AppendPrimitives(Array<T>& target, const Array<T>& source, const Float3& delta)
+    {
+        for (const auto& item : source)
+        {
+            auto& result = target.AddOne();
+            result = item;
+            TranslatePrimitive(result, delta);
+        }
+    }
+    void AppendPrimitives(DebugDrawData& target, const DebugDrawData& source, const Float3& delta)
+    {
+#define APPEND_DEBUG_LIST(name) AppendPrimitives(target.name, source.name, delta)
+        APPEND_DEBUG_LIST(GeometryBuffers); APPEND_DEBUG_LIST(DefaultLines); APPEND_DEBUG_LIST(OneFrameLines);
+        APPEND_DEBUG_LIST(DefaultTriangles); APPEND_DEBUG_LIST(OneFrameTriangles);
+        APPEND_DEBUG_LIST(DefaultWireTriangles); APPEND_DEBUG_LIST(OneFrameWireTriangles);
+        APPEND_DEBUG_LIST(DefaultText2D); APPEND_DEBUG_LIST(OneFrameText2D);
+        APPEND_DEBUG_LIST(DefaultText3D); APPEND_DEBUG_LIST(OneFrameText3D);
+#undef APPEND_DEBUG_LIST
+    }
+    bool DebugVisible(const BoundingFrustum& frustum, const Float3& a, const Float3& b, const Float3& c)
+    {
+        const Vector3 padding(0.1f);
+        return frustum.Intersects(BoundingBox(Vector3(Float3::Min(Float3::Min(a,b),c))-padding,
+                                             Vector3(Float3::Max(Float3::Max(a,b),c))+padding));
+    }
+    void CullPrimitives(DebugDrawData& data, const BoundingFrustum& frustum)
+    {
+        int32 keep = 0;
+        for (int32 i = 0; i < data.DefaultLines.Count(); i++)
+        {
+            const auto& p = data.DefaultLines[i];
+            if (DebugVisible(frustum,p.Start,p.End,p.Start)) data.DefaultLines[keep++] = p;
+        }
+        data.DefaultLines.Resize(keep);
+        keep = 0;
+        for (int32 i = 0; i+1 < data.OneFrameLines.Count(); i += 2)
+            if (DebugVisible(frustum,data.OneFrameLines[i].Position,data.OneFrameLines[i+1].Position,data.OneFrameLines[i].Position))
+            {
+                data.OneFrameLines[keep++] = data.OneFrameLines[i];
+                data.OneFrameLines[keep++] = data.OneFrameLines[i+1];
+            }
+        data.OneFrameLines.Resize(keep);
+        const auto triangles = [&](Array<DebugTriangle>& list) {
+            int32 count = 0;
+            for (int32 i = 0; i < list.Count(); i++)
+            {
+                const auto& p = list[i];
+                if (DebugVisible(frustum,p.V0,p.V1,p.V2)) list[count++] = p;
+            }
+            list.Resize(count);
+        };
+        triangles(data.DefaultTriangles); triangles(data.OneFrameTriangles);
+        triangles(data.DefaultWireTriangles); triangles(data.OneFrameWireTriangles);
+    }
+}
+
+void DebugDraw::AppendContext(void* destination, const void* source)
+{
+    ASSERT(destination && destination != source);
+    auto& target = *(DebugDrawContext*)destination;
+    const auto& input = source ? *(const DebugDrawContext*)source : GlobalContext;
+    const Float3 delta(input.Origin-target.Origin);
+    AppendPrimitives(target.DebugDrawDefault,input.DebugDrawDefault,delta);
+    AppendPrimitives(target.DebugDrawDepthTest,input.DebugDrawDepthTest,delta);
+}
+
+void DebugDraw::SetContextOrigin(void* context, const Vector3& origin)
+{
+    ASSERT(context);
+    ((DebugDrawContext*)context)->Origin = origin;
+}
+
+uint32 DebugDraw::GetPrimitiveCount(const void* context)
+{
+    const auto& ctx = context ? *(const DebugDrawContext*)context : GlobalContext;
+    const auto count = [](const DebugDrawData& d) {
+        return d.DefaultLines.Count() + d.OneFrameLines.Count()/2 + d.TrianglesCount() + d.TextCount() + d.GeometryBuffers.Count();
+    };
+    return count(ctx.DebugDrawDefault) + count(ctx.DebugDrawDepthTest);
+}
+
+uint32 DebugDraw::CullContext(void* context, const BoundingFrustum& frustum, const Vector3& origin)
+{
+    ASSERT(context);
+    auto& ctx = *(DebugDrawContext*)context;
+    const uint32 before = GetPrimitiveCount(context);
+    const Float3 delta(ctx.Origin-origin);
+    ctx.DebugDrawDefault.Teleport(delta); ctx.DebugDrawDepthTest.Teleport(delta); ctx.Origin = origin;
+    CullPrimitives(ctx.DebugDrawDefault,frustum); CullPrimitives(ctx.DebugDrawDepthTest,frustum);
+    return before-GetPrimitiveCount(context);
 }
 
 #endif
@@ -866,7 +976,13 @@ void DebugDraw::Draw(RenderContext& renderContext, GPUTextureView* target, GPUTe
     Matrix vp;
     Matrix::Multiply(view.View, view.Projection, vp);
     Matrix::Transpose(vp, data.ViewProjection);
-    data.ClipPosZBias = view.IsPerspectiveProjection() ? -0.2f : 0.0f; // Reduce Z-fighting artifacts (eg. editor grid)
+    // Keep the bias below the near-plane clip depth and move towards the camera.
+    const float clipBias = view.IsPerspectiveProjection() ? Math::Min(0.2f, view.Near * 0.01f) : 0.0f;
+#if defined(REVERSE_Z)
+    data.ClipPosZBias = clipBias;
+#else
+    data.ClipPosZBias = -clipBias;
+#endif
     data.SceneDepthUVScale = Float2::One;
     if (enableDepthTest && renderContext.Buffers->DepthBuffer && target && ScriptingObject::Cast<GPUTexture>(target->GetParent()))
         data.SceneDepthUVScale = renderContext.Buffers->DepthBuffer->Size() / ((GPUTexture*)target->GetParent())->Size();
@@ -1025,16 +1141,83 @@ void DebugDraw::Draw(RenderContext& renderContext, GPUTextureView* target, GPUTe
 
 namespace
 {
-    bool DrawActorsTreeWalk(Actor* a)
+    struct DebugTypeFilter
     {
-        if (a->IsActiveInHierarchy())
+        bool ActorsVisible = true, ScriptsVisible = true;
+        HashSet<StringAnsi> ActorOverrides, ScriptOverrides;
+    };
+    thread_local DebugTypeFilter* ActiveTypeFilter = nullptr;
+    thread_local bool SuppressScriptCallbacks = false;
+
+    void DrawActorCallbacks(Actor* actor, bool selected, bool drawActor = true, bool drawScripts = true)
+    {
+        if (drawActor && DebugDraw::IsActorDebugDrawEnabled(actor))
         {
-            a->OnDebugDraw();
-            return true;
+            // Native actor overrides call Actor's implementation. Dispatch scripts
+            // separately so their type switches do not depend on the actor switch.
+            const bool previous = SuppressScriptCallbacks;
+            SuppressScriptCallbacks = true;
+            if (selected) actor->OnDebugDrawSelected();
+            else actor->OnDebugDraw();
+            SuppressScriptCallbacks = previous;
         }
-        return false;
+        if (drawScripts)
+        {
+            if (selected) actor->Actor::OnDebugDrawSelected();
+            else actor->Actor::OnDebugDraw();
+        }
+    }
+
+    bool DrawActorsTreeWalk(Actor* actor)
+    {
+        if (!actor->IsActiveInHierarchy()) return false;
+        DrawActorCallbacks(actor, false);
+        // A hidden parent type must not prune its enabled descendants.
+        return true;
     }
 }
+
+#if USE_EDITOR
+void* DebugDraw::AllocateTypeFilter()
+{
+    return New<DebugTypeFilter>();
+}
+
+void DebugDraw::FreeTypeFilter(void* filter)
+{
+    if (ActiveTypeFilter == filter) ActiveTypeFilter = nullptr;
+    Delete(static_cast<DebugTypeFilter*>(filter));
+}
+
+void DebugDraw::ConfigureTypeFilter(void* filter, bool actorsVisible, bool scriptsVisible, const Array<StringAnsi>& actorOverrides, const Array<StringAnsi>& scriptOverrides)
+{
+    auto* value = static_cast<DebugTypeFilter*>(filter);
+    if (!value) return;
+    value->ActorsVisible = actorsVisible;
+    value->ScriptsVisible = scriptsVisible;
+    value->ActorOverrides.Clear();
+    value->ScriptOverrides.Clear();
+    for (const auto& type : actorOverrides) value->ActorOverrides.Add(type);
+    for (const auto& type : scriptOverrides) value->ScriptOverrides.Add(type);
+}
+
+void* DebugDraw::SetTypeFilter(void* filter)
+{
+    auto* previous = ActiveTypeFilter;
+    ActiveTypeFilter = static_cast<DebugTypeFilter*>(filter);
+    return previous;
+}
+
+bool DebugDraw::IsActorDebugDrawEnabled(const ScriptingObject* actor)
+{
+    return actor && (!ActiveTypeFilter || (ActiveTypeFilter->ActorsVisible != ActiveTypeFilter->ActorOverrides.Contains(actor->GetType().Fullname)));
+}
+
+bool DebugDraw::IsScriptDebugDrawEnabled(const ScriptingObject* script)
+{
+    return !SuppressScriptCallbacks && script && (!ActiveTypeFilter || (ActiveTypeFilter->ScriptsVisible != ActiveTypeFilter->ScriptOverrides.Contains(script->GetType().Fullname)));
+}
+#endif
 
 void DebugDraw::DrawActors(Actor** selectedActors, int32 selectedActorsCount, bool drawScenes)
 {
@@ -1046,7 +1229,7 @@ void DebugDraw::DrawActors(Actor** selectedActors, int32 selectedActorsCount, bo
         {
             auto a = selectedActors[i];
             if (a)
-                a->OnDebugDrawSelected();
+                DrawActorCallbacks(a, true);
         }
     }
 
@@ -1054,6 +1237,30 @@ void DebugDraw::DrawActors(Actor** selectedActors, int32 selectedActorsCount, bo
     {
         Function<bool(Actor*)> function = &DrawActorsTreeWalk;
         SceneQuery::TreeExecute(function);
+    }
+}
+
+void DebugDraw::DrawActorsForPipeline(Actor** actors,int32 count,RenderPipelineDebugDrawCategory category,bool drawScenes)
+{
+    const auto matches=[category](Actor* actor) {
+        auto kind=RenderPipelineDebugDrawCategory::General;
+        if (dynamic_cast<PointLight*>(actor)) kind=RenderPipelineDebugDrawCategory::PointLights;
+        else if (dynamic_cast<SpotLight*>(actor)) kind=RenderPipelineDebugDrawCategory::SpotLights;
+        else if (dynamic_cast<DirectionalLight*>(actor)) kind=RenderPipelineDebugDrawCategory::DirectionalLights;
+        else if (dynamic_cast<Light*>(actor)) kind=RenderPipelineDebugDrawCategory::OtherLights;
+        return EnumHasAnyFlags(category,kind);
+    };
+    const bool scripts = EnumHasAnyFlags(category, RenderPipelineDebugDrawCategory::General);
+    for (int32 i = 0; i < count; i++)
+        if (actors[i]) DrawActorCallbacks(actors[i], true, matches(actors[i]), scripts);
+    if (drawScenes)
+    {
+        Function<bool(Actor*)> draw=[&](Actor* actor) {
+            if (!actor->IsActiveInHierarchy()) return false;
+            DrawActorCallbacks(actor, false, matches(actor), scripts);
+            return true;
+        };
+        SceneQuery::TreeExecute(draw);
     }
 }
 
@@ -1067,7 +1274,7 @@ void DebugDraw::DrawActorsTree(Actor* actor)
 
 void DebugDraw::DrawDebugPhysics(Actor* actor, RenderView& view)
 {
-    if (!actor || !actor->IsActiveInHierarchy())
+    if (!actor || !actor->IsActiveInHierarchy() || !IsActorDebugDrawEnabled(actor))
         return;
     if (auto* physicsDebug = dynamic_cast<IPhysicsDebug*>(actor))
         physicsDebug->DrawPhysicsDebug(view);
@@ -1075,7 +1282,7 @@ void DebugDraw::DrawDebugPhysics(Actor* actor, RenderView& view)
 
 void DebugDraw::DrawLightDebug(Light* light, RenderView& view)
 {
-    if (!light)
+    if (!IsActorDebugDrawEnabled(light))
         return;
     light->DrawLightsDebug(view);
 }

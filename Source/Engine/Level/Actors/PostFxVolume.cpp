@@ -1,6 +1,10 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "PostFxVolume.h"
+#include "Engine/Renderer/RendererV2/Volumes/VolumeProfile.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Graphics/RenderTask.h"
 #include "Engine/Serialization/Serialization.h"
 #include "Engine/Renderer/RenderList.h"
@@ -18,20 +22,19 @@ PostFxVolume::PostFxVolume(const SpawnParams& params)
 
 void PostFxVolume::Collect(RenderContext& renderContext)
 {
+    // An unassigned profile is an empty volume, not an implicit fixed effect stack.
+    if (!Profile)
+        return;
+
     // Calculate blend weight
     float weight = _blendWeight;
     if (_isBounded)
     {
-        Real distance;
-        if (_bounds.Contains(renderContext.View.WorldPosition, &distance) == ContainmentType::Contains)
-        {
-            if (_blendRadius > 0.0f)
-                weight = Math::Saturate((float)distance / _blendRadius) * weight;
-        }
-        else
-        {
-            weight = 0.0f;
-        }
+        // Profile volumes blend outside their bounds, matching Unity's Volume model.
+        const auto local = _bounds.Transformation.WorldToLocal(renderContext.View.WorldPosition);
+        const auto closest = Vector3::Clamp(local, -_bounds.Extents, _bounds.Extents);
+        const Real distanceSqr = Vector3::DistanceSquared(renderContext.View.WorldPosition, _bounds.Transformation.LocalToWorld(closest));
+        weight *= _blendRadius > 0 ? 1.0f - Math::Saturate((float)(distanceSqr / (_blendRadius * _blendRadius))) : (distanceSqr <= ZeroTolerance ? 1.0f : 0.0f);
     }
 
     if (weight > ZeroTolerance && renderContext.View.RenderLayersMask.HasLayer(GetLayer()))
@@ -43,19 +46,8 @@ void PostFxVolume::Collect(RenderContext& renderContext)
 
 void PostFxVolume::Blend(PostProcessSettings& other, float weight)
 {
-    other.AmbientOcclusion.BlendWith(AmbientOcclusion, weight);
-    other.GlobalIllumination.BlendWith(GlobalIllumination, weight);
-    other.Bloom.BlendWith(Bloom, weight);
-    other.ToneMapping.BlendWith(ToneMapping, weight);
-    other.ColorGrading.BlendWith(ColorGrading, weight);
-    other.EyeAdaptation.BlendWith(EyeAdaptation, weight);
-    other.CameraArtifacts.BlendWith(CameraArtifacts, weight);
-    other.LensFlares.BlendWith(LensFlares, weight);
-    other.DepthOfField.BlendWith(DepthOfField, weight);
-    other.MotionBlur.BlendWith(MotionBlur, weight);
-    other.ScreenSpaceReflections.BlendWith(ScreenSpaceReflections, weight);
-    other.AntiAliasing.BlendWith(AntiAliasing, weight);
-    other.PostFxMaterials.BlendWith(PostFxMaterials, weight);
+    if (auto* profile = Profile.GetInstance())
+        profile->BlendSettings(other, weight);
 }
 
 void PostFxVolume::AddPostFxMaterial(MaterialBase* material)
@@ -81,25 +73,7 @@ void PostFxVolume::RemovePostFxMaterial(MaterialBase* material)
 
 bool PostFxVolume::HasContentLoaded() const
 {
-    // Textures
-    if (LensFlares.LensColor && !LensFlares.LensColor->IsLoaded())
-        return false;
-    if (LensFlares.LensDirt && !LensFlares.LensDirt->IsLoaded())
-        return false;
-    if (LensFlares.LensStar && !LensFlares.LensStar->IsLoaded())
-        return false;
-    if (DepthOfField.BokehShapeCustom && !DepthOfField.BokehShapeCustom->IsLoaded())
-        return false;
-
-    // PostFx materials
-    for (int32 i = 0; i < PostFxMaterials.Materials.Count(); i++)
-    {
-        const auto material = PostFxMaterials.Materials[i].Get();
-        if (material && !material->IsLoaded())
-            return false;
-    }
-
-    return true;
+    return !Profile || Profile->IsLoaded();
 }
 
 void PostFxVolume::Serialize(SerializeStream& stream, const void* otherObj)
@@ -113,6 +87,7 @@ void PostFxVolume::Serialize(SerializeStream& stream, const void* otherObj)
     SERIALIZE_MEMBER(BlendRadius, _blendRadius);
     SERIALIZE_MEMBER(BlendWeight, _blendWeight);
     SERIALIZE_MEMBER(IsBounded, _isBounded);
+    SERIALIZE(Profile);
 
     stream.JKEY("Settings");
     stream.StartObject();
@@ -168,6 +143,7 @@ void PostFxVolume::Deserialize(DeserializeStream& stream, ISerializeModifier* mo
     DESERIALIZE_MEMBER(BlendRadius, _blendRadius);
     DESERIALIZE_MEMBER(BlendWeight, _blendWeight);
     DESERIALIZE_MEMBER(IsBounded, _isBounded);
+    DESERIALIZE(Profile);
 
     auto settingsMember = stream.FindMember("Settings");
     if (settingsMember != stream.MemberEnd())
@@ -213,3 +189,15 @@ Color PostFxVolume::GetWiresColor()
 }
 
 #endif
+
+void PostFxVolume::RefreshRenderPipelineRegistration(RenderPipeline* pipeline){_pipelineRegistration.Register(pipeline,pipeline?CreateRenderPipelineSettingsProxy(this):nullptr);}
+void PostFxVolume::Initialize()
+{
+    BoxVolume::Initialize();if(!_pipelineRegistrationBound){_pipelineRegistrationBound=true;Renderer::PipelineChanged.Bind<PostFxVolume,&PostFxVolume::RefreshRenderPipelineRegistration>(this);RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());}
+}
+void PostFxVolume::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<PostFxVolume,&PostFxVolume::RefreshRenderPipelineRegistration>(this);_pipelineRegistrationBound=false;_pipelineRegistration.Reset();BoxVolume::OnDeleteObject();
+}
+
+PostFxVolume::~PostFxVolume(){Renderer::PipelineChanged.Unbind<PostFxVolume,&PostFxVolume::RefreshRenderPipelineRegistration>(this);}

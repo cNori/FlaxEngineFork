@@ -1194,7 +1194,7 @@ void Render2D::DrawText(Font* font, const StringView& text, const Color& color, 
     // Check if there is no need to do anything
     if (font == nullptr ||
         text.Length() < 0 ||
-        (customMaterial && (!customMaterial->IsReady() || !customMaterial->IsGUI())))
+        (customMaterial && (!customMaterial->IsReady() || !customMaterial->IsGUI() || EnumHasNoneFlags(customMaterial->GetInfo().GetOutputFlags(), MaterialOutputFlags::Surface))))
         return;
 
     // Temporary data
@@ -1311,7 +1311,7 @@ void Render2D::DrawText(Font* font, const StringView& text, const Color& color, 
     if (font == nullptr ||
         text.IsEmpty() ||
         layout.Scale <= ZeroTolerance ||
-        (customMaterial && (!customMaterial->IsReady() || !customMaterial->IsGUI())))
+        (customMaterial && (!customMaterial->IsReady() || !customMaterial->IsGUI() || EnumHasNoneFlags(customMaterial->GetInfo().GetOutputFlags(), MaterialOutputFlags::Surface))))
         return;
 
     // Temporary data
@@ -2033,7 +2033,7 @@ void Render2D::DrawSpline(const Float2& p1, const Float2& p2, const Float2& p3, 
 void Render2D::DrawMaterial(MaterialBase* material, const Rectangle& rect, const Color& color)
 {
     RENDER2D_CHECK_RENDERING_STATE;
-    if (material == nullptr || !material->IsReady() || !material->IsGUI())
+    if (material == nullptr || !material->IsReady() || !material->IsGUI() || EnumHasNoneFlags(material->GetInfo().GetOutputFlags(), MaterialOutputFlags::Surface))
         return;
 
     // Auto-remove gamma flag if it's disabled

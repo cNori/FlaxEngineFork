@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "../Actor.h"
 #include "Engine/Core/Math/Color.h"
@@ -15,6 +16,14 @@ API_CLASS(Attributes="ActorContextMenu(\"New/Visuals/Sky/Sky Box\"), ActorToolbo
 class FLAXENGINE_API Skybox : public Actor, public ISkyRenderer
 {
     DECLARE_SCENE_OBJECT(Skybox);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     AssetReference<MaterialInstance> _proxyMaterial;
     int32 _sceneRenderingKey = -1;

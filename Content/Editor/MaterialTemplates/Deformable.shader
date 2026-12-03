@@ -365,6 +365,18 @@ void ClipLODTransition(PixelInput input)
 META_PS(true, FEATURE_LEVEL_ES2)
 void PS_Depth(PixelInput input)
 {
+#if MATERIAL_EEVEE_SETTINGS
+    if (ViewPadding0 > 0.5)
+    {
+#if !MATERIAL_OPAQUE_SHADOWS
+        MaterialInput shadowInput = GetMaterialInput(input);
+        Material shadowMaterial = GetMaterialPS(shadowInput);
+        clip(shadowMaterial.Mask * shadowMaterial.Opacity - MaterialDitherThreshold(input.Position.xy, shadowInput.WorldPosition));
+#endif
+        return;
+    }
+#endif
+
 #if MATERIAL_MASKED || MATERIAL_BLEND != MATERIAL_BLEND_OPAQUE 
 	// Get material parameters
 	MaterialInput materialInput = GetMaterialInput(input);

@@ -4,6 +4,13 @@
 
 #include "../Enums.h"
 
+/// <summary>Typed connection used to order material graph shader statements. It carries no shader value.</summary>
+API_ENUM() enum class MaterialExecutionFlow : byte
+{
+    /// <summary>Shader execution connection.</summary>
+    Execute = 0,
+};
+
 /// <summary>
 /// Material domain type. Material domain defines the target usage of the material shader.
 /// </summary>
@@ -77,6 +84,15 @@ API_ENUM() enum class MaterialBlendMode : byte
     /// The multiply blend. Material color is used to multiply color of the objects behind the surface. Used during Forward pass rendering.
     /// </summary>
     Multiply = 3,
+};
+
+/// <summary>Material surface rendering method, matching EEVEE's Dithered and Blended options.</summary>
+API_ENUM() enum class MaterialRenderMethod : byte
+{
+    /// <summary>Deferred rendering with stochastic alpha coverage. Alpha one remains opaque.</summary>
+    Dithered = 0,
+    /// <summary>Sorted alpha blending in the forward rendering path.</summary>
+    Blended = 1,
 };
 
 /// <summary>
@@ -291,9 +307,50 @@ API_ENUM(Attributes="Flags") enum class MaterialFeaturesFlags : uint32
     /// The flag used to disable shadow maps sampling when shading object with a light. The Forward Pass materials option.
     /// </summary>
     DisableShadows = 1 << 12,
+
+    /// <summary>Use EEVEE-style material settings as the authority for draw routing.</summary>
+    MaterialSettings = 1 << 13,
+    /// <summary>Stochastic alpha coverage in the deferred path, instead of sorted alpha blending.</summary>
+    DitheredTransparency = 1 << 14,
+    /// <summary>Cast solid shadow-map silhouettes, ignoring material alpha.</summary>
+    OpaqueShadows = 1 << 15,
+    /// <summary>Cull back-facing polygons when rendering shadow maps.</summary>
+    ShadowBackfaceCulling = 1 << 16,
+    /// <summary>Generated material requires bounded software ray queries.</summary>
+    MaterialRayQueries = 1 << 17,
+    /// <summary>Material writes custom V2 output attachments.</summary>
+    MaterialAOV = 1 << 18,
+    /// <summary>Generated directional emission program, ending in Light Output.</summary>
+    LightProfile = 1 << 19,
+    /// <summary>The selected output is the global World shader.</summary>
+    WorldOutput = 1 << 20,
+    /// <summary>Triangle barycentrics are required by the material Wireframe node.</summary>
+    WireframeNode = 1 << 21,
+    /// <summary>Light Output explicitly reads its source light colour.</summary>
+    LightInfoColor = 1 << 22,
+    /// <summary>Light Output explicitly reads its source light power.</summary>
+    LightInfoPower = 1 << 23,
+    /// <summary>Light Output explicitly reads its source light position.</summary>
+    LightInfoPosition = 1 << 24,
+    /// <summary>The graph reads the scaled scene clock and requires dynamic light-profile evaluation.</summary>
+    SceneTime = 1 << 25,
 };
 
 DECLARE_ENUM_OPERATORS(MaterialFeaturesFlags);
+
+/// <summary>Independent shader outputs provided by a material graph.</summary>
+API_ENUM(Attributes="Flags") enum class MaterialOutputFlags : uint32
+{
+    /// <summary>No connected outputs.</summary>
+    None = 0,
+    /// <summary>A connected surface shader.</summary>
+    Surface = 1 << 0,
+    /// <summary>A connected volume shader.</summary>
+    Volume = 1 << 1,
+    /// <summary>A connected displacement input.</summary>
+    Displacement = 1 << 2,
+};
+DECLARE_ENUM_OPERATORS(MaterialOutputFlags);
 
 /// <summary>
 /// Material features usage flags. Detected by the material generator to help graphics pipeline optimize rendering of material shaders.
@@ -339,6 +396,15 @@ API_ENUM(Attributes="Flags") enum class MaterialUsageFlags : uint32
     /// The flag used to indicate that material uses refraction feature.
     /// </summary>
     UseRefraction = 1 << 6,
+    /// <summary>Material Output has a connected Surface input.</summary>
+    SurfaceOutput = 1 << 7,
+    /// <summary>Material Output has a connected Volume input.</summary>
+    VolumeOutput = 1 << 8,
+    /// <summary>Material Output has a connected Displacement input.</summary>
+    DisplacementOutput = 1 << 9,
+    /// <summary>Output flags were derived from the graph, including the case of no connected outputs.</summary>
+    ExplicitOutputs = 1 << 10,
+
 };
 
 DECLARE_ENUM_OPERATORS(MaterialUsageFlags);
@@ -584,6 +650,25 @@ API_STRUCT() struct FLAXENGINE_API MaterialInfo
     /// The maximum tessellation factor (used only if material uses tessellation).
     /// </summary>
     API_FIELD() int32 MaxTessellationFactor;
+
+    /// <summary>Gets independent graph output capabilities for renderer pass selection.</summary>
+    MaterialOutputFlags GetOutputFlags() const
+    {
+        MaterialOutputFlags result = MaterialOutputFlags::None;
+        if (EnumHasAnyFlags(UsageFlags, MaterialUsageFlags::ExplicitOutputs))
+        {
+            if (EnumHasAnyFlags(UsageFlags, MaterialUsageFlags::SurfaceOutput)) result |= MaterialOutputFlags::Surface;
+            if (EnumHasAnyFlags(UsageFlags, MaterialUsageFlags::VolumeOutput)) result |= MaterialOutputFlags::Volume;
+            if (EnumHasAnyFlags(UsageFlags, MaterialUsageFlags::DisplacementOutput)) result |= MaterialOutputFlags::Displacement;
+        }
+        else
+        {
+            // Cached shaders from before explicit output metadata remain usable.
+            result |= Domain == MaterialDomain::VolumeParticle ? MaterialOutputFlags::Volume : MaterialOutputFlags::Surface;
+            if (EnumHasAnyFlags(UsageFlags, MaterialUsageFlags::UseDisplacement)) result |= MaterialOutputFlags::Displacement;
+        }
+        return result;
+    }
 
     MaterialInfo()
     {

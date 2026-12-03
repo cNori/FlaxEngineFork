@@ -74,11 +74,16 @@ void MaterialGenerator::ProcessGroupLayers(Box* box, Node* node, Value& value)
             _treeLayerVarName = varName;
 
             // Sample layer
-            const MaterialGraphBox* layerInputBox = layer->Root->GetBox(0);
-            if (layerInputBox->HasConnection())
+            const MaterialGraphBox* layerInputBox = layer->Root->TryGetBox(layer->Root->Type == MATERIAL_OUTPUT_NODE_TYPE && _volumeOutput ? 15 : 0);
+            if (layerInputBox && layerInputBox->HasConnection() && !(layer->Root->Type == MATERIAL_OUTPUT_NODE_TYPE && _treeType != MaterialTreeType::PixelShader))
             {
                 MaterialValue subLayer = eatBox(layer->Root, layerInputBox->FirstConnection());
                 _writer.Write(TEXT("\t{0} = {1};\n"), varName, subLayer.Value);
+            }
+            else if (_volumeOutput && layer->Root->Type == MATERIAL_OUTPUT_NODE_TYPE)
+            {
+                // A sampled material with no volume output contributes no density.
+                WriteShaderDefaults(Value(VariantType::Void, varName), true);
             }
             else
             {

@@ -37,13 +37,8 @@ struct GPUPipelineStateKeyDX12
         CombineHash(hash, (uint32)key.DepthFormat * 93473262);
         CombineHash(hash, key.RTsCount * 136);
         CombineHash(hash, GetHash(key.VertexLayout));
-        CombineHash(hash, (uint32)key.RTVsFormats[0]);
-        CombineHash(hash, (uint32)key.RTVsFormats[1]);
-        CombineHash(hash, (uint32)key.RTVsFormats[2]);
-        CombineHash(hash, (uint32)key.RTVsFormats[3]);
-        CombineHash(hash, (uint32)key.RTVsFormats[4]);
-        CombineHash(hash, (uint32)key.RTVsFormats[5]);
-        static_assert(GPU_MAX_RT_BINDED == 6, "Update hash combine code to match RT count (manually inlined loop).");
+        for (auto format : key.RTVsFormats)
+            CombineHash(hash, (uint32)format);
         return hash;
     }
 };

@@ -120,6 +120,9 @@ public:
     /// </summary>
     API_FIELD() bool IsCullingDisabled = false;
 
+    /// <summary>Enables near/far clipping in material depth draws. False preserves depth clamping used by directional shadow cascades.</summary>
+    API_FIELD() bool DepthPassDepthClip = false;
+
     /// <summary>
     /// True if TAA has been resolved when rendering view and frame doesn't contain jitter anymore. Rendering geometry after this point should not use jitter anymore (eg. editor gizmos or custom geometry as overlay).
     /// </summary>

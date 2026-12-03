@@ -252,6 +252,22 @@ namespace FlaxEditor.Surface
         }
     }
 
+    sealed class EditBufferLayoutAction : IUndoAction
+    {
+        public IVisjectSurfaceWindow Window;
+        public int Index;
+        public string Before,After;
+        public string ActionString=>"Edit buffer type declaration";
+        private void Set(string value)
+        {
+            var parameter=Window.VisjectSurface.Parameters[Index];parameter.BufferLayoutJson=value;
+            Window.VisjectSurface.OnParamEdited(parameter);Window.VisjectSurface.MarkAsEdited();Window.OnParamEditAttributesUndo();
+        }
+        public void Do()=>Set(After);
+        public void Undo()=>Set(Before);
+        public void Dispose(){Window=null;Before=After=null;}
+    }
+
     /// <summary>
     /// The undo action for adding or removing surface parameter.
     /// </summary>
@@ -653,6 +669,18 @@ namespace FlaxEditor.Surface
                     labelToRename = propertyLabel;
                 var property = itemLayout.AddPropertyItem(propertyLabel, tooltipText);
                 property.Property("Value", propertyValue);
+                if(p.Type.Type==typeof(GPUBuffer))
+                {
+                    var declaration=new CustomValueContainer(new ScriptType(typeof(GPUBufferLayout)),p.BufferLayout,
+                        (instance,index)=>((IVisjectSurfaceWindow)instance).VisjectSurface.Parameters[pIndex].BufferLayout,
+                        (instance,index,value)=>
+                        {
+                            var w=(IVisjectSurfaceWindow)instance;var parameter=w.VisjectSurface.Parameters[pIndex];
+                            var action=new EditBufferLayoutAction{Window=w,Index=pIndex,Before=parameter.BufferLayoutJson,After=Archetypes.ShaderBufferNodes.Serialize((GPUBufferLayout)value)};
+                            action.Do();w.Undo.AddAction(action);
+                        });
+                    property.Property("Type declaration",declaration);
+                }
             }
             CustomEditors.Editors.GenericEditor.OnGroupsEnd();
 

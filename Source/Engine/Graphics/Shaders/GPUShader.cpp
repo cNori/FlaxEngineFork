@@ -55,6 +55,12 @@ bool GPUShader::Create(MemoryReadStream& stream)
     ReleaseGPU();
     _memoryUsage = sizeof(GPUShader);
 
+    if (stream.GetLength() - stream.GetPosition() < 13)
+    {
+        LOG(Warning, "Truncated shader cache.");
+        return true;
+    }
+
     // Version
     int32 version;
     stream.ReadInt32(&version);
@@ -71,6 +77,11 @@ bool GPUShader::Create(MemoryReadStream& stream)
     // Shaders count
     int32 shadersCount;
     stream.ReadInt32(&shadersCount);
+    if (shadersCount <= 0)
+    {
+        LOG(Warning, "Shader cache contains no programs.");
+        return true;
+    }
     GPUShaderProgramInitializer initializer;
 #if !BUILD_RELEASE
     initializer.Owner = this;

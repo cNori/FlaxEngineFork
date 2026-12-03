@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../Actor.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 #include "Engine/Content/Assets/CubeTexture.h"
 #include "Engine/Content/AssetReference.h"
 #include "Engine/Graphics/Enums.h"
@@ -29,6 +30,9 @@ public:
     };
 
 private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
     float _radius;
     bool _isUsingCustomProbe;
     int32 _sceneRenderingKey = -1;
@@ -37,6 +41,8 @@ private:
 
 public:
     ~EnvironmentProbe();
+    void Initialize() override;
+    void OnDeleteObject() override;
 
 public:
     /// <summary>

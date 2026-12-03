@@ -5,6 +5,7 @@
 #include "MaterialInfo.h"
 
 struct MaterialParamsLink;
+struct MaterialVolumeParticleData;
 class GPUShader;
 class GPUContext;
 class GPUTextureView;
@@ -150,13 +151,20 @@ public:
         MaterialParamsLink* ParamsLink = nullptr;
         void* CustomData = nullptr;
         float Time, ScaledTime;
+        /// <summary>Timeline frame rate for Scene Time. Defaults to the active pipeline value.</summary>
+        float SceneFrameRate;
         bool Instanced = false;
+        // Evaluate the independent Volume output into the participating-media grid.
+        bool VolumeInjection = false;
+        const MaterialVolumeParticleData* VolumeParticle = nullptr;
 
         /// <summary>
         /// The input scene color. It's optional and used in forward/postFx rendering.
         /// </summary>
         GPUTextureView* Input = nullptr;
 
+        /// <summary>Editor preview seconds in edit mode; scaled game seconds in play mode and standalone builds.</summary>
+        static FLAXENGINE_API float GetSceneTimeSeconds();
         FLAXENGINE_API BindParameters(::GPUContext* context, const ::RenderContext& renderContext);
         FLAXENGINE_API BindParameters(::GPUContext* context, const ::RenderContext& renderContext, const ::DrawCall& drawCall, bool instanced = false);
 

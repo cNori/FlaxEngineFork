@@ -10,17 +10,18 @@
 #include "Engine/Profiler/ProfilerCPU.h"
 #include "Engine/Threading/Threading.h"
 
-struct Entry
-{
-    GPUTexture* RT;
-    uint64 LastFrameReleased;
-    uint32 DescriptionHash;
-    bool IsOccupied;
-};
-
 namespace
 {
-    Array<Entry> TemporaryRTs;
+    struct PooledRenderTargetEntry
+    {
+        GPUTexture* RT;
+        uint64 LastFrameReleased;
+        uint32 DescriptionHash;
+        bool IsOccupied;
+        uint32 CacheFrames = 3 * 60;
+    };
+
+    Array<PooledRenderTargetEntry> TemporaryRTs;
 }
 
 void RenderTargetPool::Flush(bool force, int32 framesOffset)
@@ -29,12 +30,13 @@ void RenderTargetPool::Flush(bool force, int32 framesOffset)
     if (framesOffset < 0)
         framesOffset = 3 * 60; // For how many frames RTs should be cached (by default)
     const uint64 frameCount = Engine::FrameCount;
-    const uint64 maxReleaseFrame = frameCount - Math::Min<uint64>(frameCount, framesOffset);
     force |= Engine::ShouldExit();
 
     for (int32 i = 0; i < TemporaryRTs.Count(); i++)
     {
         const auto& e = TemporaryRTs[i];
+        const uint64 lifetime = Math::Min<uint64>(framesOffset, e.CacheFrames);
+        const uint64 maxReleaseFrame = frameCount - Math::Min(frameCount, lifetime);
         if (!e.IsOccupied && (force || e.LastFrameReleased < maxReleaseFrame))
         {
             e.RT->DeleteObjectNow();
@@ -88,7 +90,7 @@ GPUTexture* RenderTargetPool::Get(const GPUTextureDescription& desc)
     }
 
     // Create temporary rt entry
-    Entry e;
+    PooledRenderTargetEntry e;
     e.IsOccupied = true;
     e.LastFrameReleased = 0;
     e.RT = rt;
@@ -102,6 +104,11 @@ GPUTexture* RenderTargetPool::Get(const GPUTextureDescription& desc)
 
 void RenderTargetPool::Release(GPUTexture* rt)
 {
+    Release(rt, 3 * 60);
+}
+
+void RenderTargetPool::Release(GPUTexture* rt, uint32 cacheFrames)
+{
     if (!rt)
         return;
     for (int32 i = 0; i < TemporaryRTs.Count(); i++)
@@ -113,6 +120,7 @@ void RenderTargetPool::Release(GPUTexture* rt)
             ASSERT(e.IsOccupied);
             e.IsOccupied = false;
             e.LastFrameReleased = Engine::FrameCount;
+            e.CacheFrames = cacheFrames;
             return;
         }
     }

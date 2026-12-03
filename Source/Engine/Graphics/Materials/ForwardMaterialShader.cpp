@@ -18,6 +18,7 @@
 
 DrawPass ForwardMaterialShader::GetDrawModes() const
 {
+    if (EnumHasNoneFlags(_info.GetOutputFlags(), MaterialOutputFlags::Surface)) return DrawPass::None;
     return _drawModes;
 }
 
@@ -35,7 +36,7 @@ void ForwardMaterialShader::Bind(BindParameters& params)
     auto& view = params.RenderContext.View;
     auto& drawCall = *params.DrawCall;
     Span<byte> cb(_cbData.Get(), _cbData.Count());
-    int32 srv = 2;
+    int32 srv = EnumHasAnyFlags(_info.GetOutputFlags(), MaterialOutputFlags::Volume) ? 3 : 2;
 
     // Setup features
     if ((_info.FeaturesFlags & MaterialFeaturesFlags::GlobalIllumination) != MaterialFeaturesFlags::None)
@@ -45,6 +46,7 @@ void ForwardMaterialShader::Bind(BindParameters& params)
             SDFReflectionsFeature::Bind(params, cb, srv);
     }
     ForwardShadingFeature::Bind(params, cb, srv);
+    if(EnumHasAnyFlags(_info.FeaturesFlags,MaterialFeaturesFlags::MaterialRayQueries)&&!EnumHasAllFlags(_info.FeaturesFlags,MaterialFeaturesFlags::GlobalIllumination|MaterialFeaturesFlags::ScreenSpaceReflections))SDFReflectionsFeature::Bind(params,cb,srv);
 
     // Setup parameters
     MaterialParameter::BindMeta bindMeta;
@@ -55,6 +57,7 @@ void ForwardMaterialShader::Bind(BindParameters& params)
     bindMeta.CanSampleDepth = GPUDevice::Instance->Limits.HasReadOnlyDepth;
     bindMeta.CanSampleGBuffer = true;
     MaterialParams::Bind(params.ParamsLink, bindMeta);
+    BindVolumeParticleAttributes(params, bindMeta.Constants);
     context->BindSR(0, params.ObjectBuffer);
 
     // Bind skinning buffer
@@ -71,8 +74,14 @@ void ForwardMaterialShader::Bind(BindParameters& params)
         context->BindCB(0, _cb);
     }
 
+    if (BindVolumePipeline(params))
+        return;
+
     // Select pipeline state based on current pass and render mode
-    CullMode cullMode = view.Pass == DrawPass::Depth ? CullMode::TwoSided : _info.CullMode;
+    const bool cullShadowBackfaces = params.RenderContext.IsShadowPass && EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::ShadowBackfaceCulling);
+    const CullMode depthCull = params.RenderContext.IsShadowPass ? (cullShadowBackfaces ? CullMode::Normal : CullMode::TwoSided) :
+        (EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::MaterialSettings) ? _info.CullMode : CullMode::TwoSided);
+    CullMode cullMode = view.Pass == DrawPass::Depth ? depthCull : _info.CullMode;
 #if USE_EDITOR
     if (IsRunningRadiancePass)
         cullMode = CullMode::TwoSided;
@@ -104,6 +113,13 @@ bool ForwardMaterialShader::Load()
 {
     _drawModes = DrawPass::Depth | DrawPass::Forward | DrawPass::QuadOverdraw | DrawPass::Wireframe;
     auto psDesc = GPUPipelineState::Description::Default;
+    const bool wireframeNode=EnumHasAnyFlags(_info.FeaturesFlags,MaterialFeaturesFlags::WireframeNode);
+    if(wireframeNode)
+    {
+        if(!GPUDevice::Instance->Limits.HasGeometryShaders)return true;
+        psDesc.GS=_shader->GetGS("GS_MaterialWireframe");
+        if(!psDesc.GS)return true;
+    }
     psDesc.DepthEnable = EnumHasNoneFlags(_info.FeaturesFlags, MaterialFeaturesFlags::DisableDepthTest);
     psDesc.DepthWriteEnable = EnumHasNoneFlags(_info.FeaturesFlags, MaterialFeaturesFlags::DisableDepthWrite);
     psDesc.Wireframe = EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::Wireframe);
@@ -192,6 +208,7 @@ bool ForwardMaterialShader::Load()
 
     // Depth Pass
     psDesc = GPUPipelineState::Description::Default;
+    if(wireframeNode)psDesc.GS=_shader->GetGS("GS_MaterialWireframe");
     psDesc.CullMode = CullMode::TwoSided;
     psDesc.DepthClipEnable = false;
     psDesc.DepthWriteEnable = true;

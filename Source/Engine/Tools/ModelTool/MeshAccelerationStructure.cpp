@@ -1,8 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
-#if COMPILE_WITH_MODEL_TOOL
-
 #include "MeshAccelerationStructure.h"
+
+#if COMPILE_WITH_MODEL_TOOL
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Math/Math.h"
 #include "Engine/Content/Content.h"
@@ -12,13 +12,7 @@
 #include "Engine/Graphics/Models/MeshAccessor.h"
 #include "Engine/Profiler/ProfilerCPU.h"
 
-PACK_STRUCT(struct GPUBVH {
-    Float3 BoundsMin;
-    uint32 Index;
-    Float3 BoundsMax;
-    int32 Count; // Negative for non-leaf nodes
-});
-static_assert(sizeof(GPUBVH) == sizeof(Float4) * 2, "Invalid BVH structure size for GPU.");
+static_assert(sizeof(MeshAccelerationStructure::GPUNode) == 32, "Invalid GPU BVH node layout.");
 
 void MeshAccelerationStructure::BuildBVH(int32 node, BVHBuild& build)
 {
@@ -107,7 +101,7 @@ RETRY:
             left.Bounds.Merge(vb[((uint16*)build.Scratch.Get())[i]]);
 
         right.Bounds = BoundingBox(vb[dst[root->Leaf.TriangleCount - 1].I0]);
-        indexStart = left.Leaf.TriangleCount;
+        indexStart = left.Leaf.TriangleCount * 3;
         indexEnd = root->Leaf.TriangleCount * 3;
         for (int32 i = indexStart; i < indexEnd; i++)
             right.Bounds.Merge(vb[((uint16*)build.Scratch.Get())[i]]);
@@ -147,7 +141,7 @@ RETRY:
             left.Bounds.Merge(vb[((uint32*)build.Scratch.Get())[i]]);
 
         right.Bounds = BoundingBox(vb[dst[root->Leaf.TriangleCount - 1].I0]);
-        indexStart = left.Leaf.TriangleCount;
+        indexStart = left.Leaf.TriangleCount * 3;
         indexEnd = root->Leaf.TriangleCount * 3;
         for (int32 i = indexStart; i < indexEnd; i++)
             right.Bounds.Merge(vb[((uint32*)build.Scratch.Get())[i]]);
@@ -354,6 +348,7 @@ void MeshAccelerationStructure::Add(Model* model, int32 lodIndex)
     }
 }
 
+#if COMPILE_WITH_MODEL_TOOL
 void MeshAccelerationStructure::Add(const ModelData* modelData, int32 lodIndex, bool copy)
 {
     PROFILE_CPU();
@@ -390,6 +385,8 @@ void MeshAccelerationStructure::Add(const ModelData* modelData, int32 lodIndex, 
         mesh->CalculateBox(meshData.Bounds);
     }
 }
+
+#endif
 
 void MeshAccelerationStructure::Add(Float3* vb, int32 vertices, void* ib, int32 indices, bool use16BitIndex, bool copy)
 {
@@ -678,69 +675,52 @@ MeshAccelerationStructure::GPU::~GPU()
 MeshAccelerationStructure::GPU::operator bool() const
 {
     // Index buffer is initialized as last one so all other buffers are fine too
-    return IndexBuffer && IndexBuffer->GetSize() != 0;
+    return Valid;
+}
+
+bool MeshAccelerationStructure::ToGPUData(GPUData& data)
+{
+    PROFILE_CPU();
+    data.Nodes.Clear(); data.Vertices.Clear(); data.Indices.Clear();
+    if (_meshes.IsEmpty()) return true;
+    MergeMeshes(true);
+    // The shader has 32 stack entries. Limiting binary-tree depth also bounds
+    // pending siblings, including highly uneven meshes and degenerate splits.
+    BuildBVH(8, 30);
+    if (_bvh.IsEmpty()) return true;
+    data.Nodes.Resize(_bvh.Count());
+    for (int32 i = 0; i < _bvh.Count(); i++)
+    {
+        const auto& src = _bvh[i];
+        auto& dst = data.Nodes[i];
+        dst.BoundsMin = Float3(src.Bounds.Minimum);
+        dst.BoundsMax = Float3(src.Bounds.Maximum);
+        dst.Index = src.Leaf.IsLeaf ? src.Leaf.TriangleIndex * 3 : src.Node.ChildIndex;
+        dst.Count = src.Leaf.IsLeaf ? src.Leaf.TriangleCount * 3 : -(int32)src.Node.ChildrenCount;
+    }
+    const auto& mesh = _meshes[0];
+    data.Vertices.Set(mesh.VertexBuffer.Get<Float3>(), mesh.Vertices);
+    data.Indices.Set(mesh.IndexBuffer.Get<uint32>(), mesh.Indices);
+    return false;
 }
 
 MeshAccelerationStructure::GPU MeshAccelerationStructure::ToGPU()
 {
-    PROFILE_CPU();
     GPU gpu;
-
-    // GPU BVH operates on a single mesh with 32-bit indices
-    MergeMeshes(true);
-
-    // Construct BVH
-    const int32 BVH_STACK_SIZE = 32; // This must match HLSL shader
-    BuildBVH(0, BVH_STACK_SIZE);
-
-    // Upload BVH
-    {
-        Array<GPUBVH> bvhData;
-        bvhData.Resize(_bvh.Count());
-        for (int32 i = 0; i < _bvh.Count(); i++)
-        {
-            const auto& src = _bvh.Get()[i];
-            auto& dst = bvhData.Get()[i];
-            dst.BoundsMin = src.Bounds.Minimum;
-            dst.BoundsMax = src.Bounds.Maximum;
-            if (src.Leaf.IsLeaf)
-            {
-                dst.Index = src.Leaf.TriangleIndex * 3;
-                dst.Count = src.Leaf.TriangleCount * 3;
-            }
-            else
-            {
-                dst.Index = src.Node.ChildIndex;
-                dst.Count = -(int32)src.Node.ChildrenCount; // Mark as non-leaf
-                ASSERT(src.Node.ChildrenCount == 2); // GPU shader is hardcoded for 2 children per node
-            }
-        }
-        gpu.BVHBuffer = GPUBuffer::New();
-        auto desc =GPUBufferDescription::Structured(_bvh.Count(), sizeof(GPUBVH));
-        desc.InitData = bvhData.Get();
-        if (gpu.BVHBuffer->Init(desc))
-            return gpu;
-    }
-
-    // Upload vertex buffer
-    {
-        const Mesh& mesh = _meshes[0];
-        gpu.VertexBuffer = GPUBuffer::New();
-        auto desc = GPUBufferDescription::Raw(mesh.Vertices * sizeof(Float3), GPUBufferFlags::ShaderResource);
-        desc.InitData = mesh.VertexBuffer.Get();
-        if (gpu.VertexBuffer->Init(desc))
-            return gpu;
-    }
-
-    // Upload index buffer
-    {
-        const Mesh& mesh = _meshes[0];
-        gpu.IndexBuffer = GPUBuffer::New();
-        auto desc = GPUBufferDescription::Raw(mesh.Indices * sizeof(uint32), GPUBufferFlags::ShaderResource);
-        desc.InitData = mesh.IndexBuffer.Get();
-        gpu.IndexBuffer->Init(desc);
-    }
-
+    GPUData data;
+    if (ToGPUData(data)) return gpu;
+    gpu.BVHBuffer = GPUBuffer::New();
+    auto nodes = GPUBufferDescription::Structured(data.Nodes.Count(), sizeof(GPUNode));
+    nodes.InitData = data.Nodes.Get();
+    if (gpu.BVHBuffer->Init(nodes)) return gpu;
+    gpu.VertexBuffer = GPUBuffer::New();
+    auto vertices = GPUBufferDescription::Raw(data.Vertices.Count() * sizeof(Float3), GPUBufferFlags::ShaderResource);
+    vertices.InitData = data.Vertices.Get();
+    if (gpu.VertexBuffer->Init(vertices)) return gpu;
+    gpu.IndexBuffer = GPUBuffer::New();
+    auto indices = GPUBufferDescription::Raw(data.Indices.Count() * sizeof(uint32), GPUBufferFlags::ShaderResource);
+    indices.InitData = data.Indices.Get();
+    gpu.Valid = !gpu.IndexBuffer->Init(indices);
     return gpu;
 }
 

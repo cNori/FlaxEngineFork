@@ -126,6 +126,9 @@ public:
     bool HasAnyVariableName();
 
     void UpdateFeaturesFlags();
+    bool UpgradedOutput = false;
+    bool UpgradeLegacyOutput();
+    bool UpgradeMainOutput();
 
 public:
 
@@ -134,7 +137,7 @@ public:
     /// </summary>
     /// <param name="id">Layer id</param>
     /// <returns>Layer</returns>
-    static MaterialLayer* CreateDefault(const Guid& id);
+    static MaterialLayer* CreateDefault(const Guid& id, bool legacy = false);
 
     /// <summary>
     /// Load layer data
@@ -144,11 +147,11 @@ public:
     /// <param name="info">Material info structure</param>
     /// <param name="caller">Calling object name</param>
     /// <returns>Layer</returns>
-    static MaterialLayer* Load(const Guid& id, ReadStream* graphData, const MaterialInfo& info, const String& caller);
+    static MaterialLayer* Load(const Guid& id, ReadStream* graphData, const MaterialInfo& info, const String& caller, bool loadMeta = false);
 
 private:
 
-    void createRootNode();
+    void createRootNode(bool legacy = false);
 };
 
 #endif

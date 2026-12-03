@@ -445,6 +445,8 @@ namespace FlaxEditor.Windows
             writer.WriteAttributeString("OrthographicScale", Viewport.OrthographicScale.ToString());
             writer.WriteAttributeString("ViewFlags", ((ulong)Viewport.Task.View.Flags).ToString());
             writer.WriteAttributeString("DebugView", ((int)Viewport.Task.ViewMode).ToString());
+            writer.WriteAttributeString("DebugCompositor", Viewport.Task.RenderPipelineCompositor ?? string.Empty);
+            writer.WriteAttributeString("DebugDrawTypes", Viewport.DebugDrawTypes.Serialize());
             writer.WriteAttributeString("LayerMask", Viewport.Task.ViewLayersMask.Mask.ToString());
         }
 
@@ -480,6 +482,16 @@ namespace FlaxEditor.Windows
                 Viewport.OrthographicScale = value2;
             if (ulong.TryParse(node.GetAttribute("ViewFlags"), out ulong value3))
                 Viewport.Task.ViewFlags = (ViewFlags)value3;
+            Viewport.Task.RenderPipelineCompositor = node.GetAttribute("DebugCompositor");
+            try
+            {
+                Viewport.DebugDrawTypes.Deserialize(node.GetAttribute("DebugDrawTypes"));
+            }
+            catch (Exception ex)
+            {
+                Editor.LogWarning("Cannot restore debug draw type filters: " + ex.Message);
+                Viewport.DebugDrawTypes.Reset();
+            }
             if (int.TryParse(node.GetAttribute("DebugView"), out int value4))
                 Viewport.Task.ViewMode = (ViewMode)value4;
             if (uint.TryParse(node.GetAttribute("LayerMask"), out uint value5))
@@ -497,6 +509,8 @@ namespace FlaxEditor.Windows
         /// <inheritdoc />
         public override void OnLayoutDeserialize()
         {
+            Viewport.Task.RenderPipelineCompositor = string.Empty;
+            Viewport.DebugDrawTypes.Reset();
             Viewport.Grid.Enabled = true;
             Viewport.NearPlane = 8.0f;
             Viewport.FarPlane = 20000.0f;

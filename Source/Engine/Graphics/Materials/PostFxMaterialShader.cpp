@@ -21,7 +21,8 @@ PACK_STRUCT(struct PostFxMaterialShaderData {
     Float4 ScreenSize;
     Float4 TemporalAAJitter;
     Matrix InverseViewProjectionMatrix;
-    Float3 ViewPadding0;
+    float SceneFrameRate;
+    Float2 ViewPadding0;
     float ScaledTimeParam;
     });
 
@@ -55,6 +56,7 @@ void PostFxMaterialShader::Bind(BindParameters& params)
         materialData->ViewDir = view.Direction;
         materialData->TimeParam = params.Time;
         materialData->ScaledTimeParam = params.ScaledTime;
+        materialData->SceneFrameRate = params.SceneFrameRate;
         materialData->ViewInfo = view.ViewInfo;
         materialData->ScreenSize = view.ScreenSize;
         materialData->TemporalAAJitter = view.TemporalAAJitter;

@@ -56,13 +56,14 @@ namespace FlaxEngine
         /// <inheritdoc />
         public CanvasRenderer()
         {
+            PipelineCategory = RenderPipelineOverlayCategory.UI;
             UseSingleTarget = true;
         }
 
         /// <inheritdoc />
         public override bool CanRender()
         {
-            if (!Canvas)
+            if (!Canvas || !Canvas.IsActiveInHierarchy)
                 return false;
 
             // Sync with canvas options
@@ -525,6 +526,21 @@ namespace FlaxEngine
             }
         }
 
+        private void RefreshRendererRegistration()
+        {
+            if (!_renderer) return;
+            SceneRenderTask.RemoveGlobalCustomPostFx(_renderer);
+#if FLAX_EDITOR
+            _editorTask?.RemoveCustomPostFx(_renderer);
+            if (_editorTask != null)
+            {
+                if (IsActiveInHierarchy) _editorTask.AddCustomPostFx(_renderer);
+                return;
+            }
+#endif
+            if (IsActiveInHierarchy && Scene) SceneRenderTask.AddGlobalCustomPostFx(_renderer);
+        }
+
         private void Setup()
         {
             if (_isLoading)
@@ -581,24 +597,8 @@ namespace FlaxEngine
                 {
                     _renderer = New<CanvasRenderer>();
                     _renderer.Canvas = this;
-                    if (IsActiveInHierarchy && Scene)
-                    {
-#if FLAX_EDITOR
-                        if (_editorTask != null)
-                        {
-                            _editorTask.AddCustomPostFx(_renderer);
-                            break;
-                        }
-#endif
-                        SceneRenderTask.AddGlobalCustomPostFx(_renderer);
-                    }
-#if FLAX_EDITOR
-                    else if (_editorTask != null && IsActiveInHierarchy)
-                    {
-                        _editorTask.AddCustomPostFx(_renderer);
-                    }
-#endif
                 }
+                RefreshRendererRegistration();
                 if (!_isRegisteredForTick)
                 {
                     _isRegisteredForTick = true;
@@ -805,6 +805,7 @@ namespace FlaxEngine
 
         internal void ParentChanged()
         {
+            RefreshRendererRegistration();
 #if FLAX_EDITOR
             if (RenderMode == CanvasRenderMode.ScreenSpace && _editorRoot != null && _guiRoot != null)
             {
@@ -863,6 +864,7 @@ namespace FlaxEngine
 #if FLAX_EDITOR
         internal void ActiveInTreeChanged()
         {
+            RefreshRendererRegistration();
             if (RenderMode == CanvasRenderMode.ScreenSpace && _editorRoot != null && _guiRoot != null)
             {
                 _guiRoot.Parent = IsActiveInHierarchy ? _editorRoot : null;
@@ -881,6 +883,9 @@ namespace FlaxEngine
 
             if (_renderer)
             {
+#if FLAX_EDITOR
+                _editorTask?.RemoveCustomPostFx(_renderer);
+#endif
                 SceneRenderTask.RemoveGlobalCustomPostFx(_renderer);
                 _renderer.Canvas = null;
                 Destroy(_renderer);

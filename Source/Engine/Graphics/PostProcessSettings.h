@@ -191,6 +191,7 @@ API_ENUM() enum class ReflectionsTraceMode : int32
     /// Software raytracing using Global SDF and Global Surface Atlas that supports full-scene raytracing (off-screen).
     /// </summary>
     SoftwareTracing = 1,
+
 };
 
 /// <summary>

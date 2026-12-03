@@ -3,6 +3,7 @@
 #if COMPILE_WITH_SHADER_COMPILER
 
 #include "ShadersCompilation.h"
+#include "Engine/Platform/File.h"
 #include "ShaderCompilationContext.h"
 #include "ShaderDebugDataExporter.h"
 #include "Config.h"
@@ -155,6 +156,21 @@ bool ShadersCompilation::Compile(ShaderCompilationOptions& options)
 
     const DateTime startTime = DateTime::NowUTC();
 
+    // The material graph source is shared across cook targets. Resolve Platform
+    // at shader compilation, rather than baking the editor host into that source.
+    const char* materialPlatformValues[] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12" };
+    const int32 materialPlatform = options.Platform == (PlatformType)0 ? (int32)PLATFORM_TYPE : (int32)options.Platform;
+    const char* materialPlatformValue = materialPlatform >= 0 && materialPlatform < ARRAY_COUNT(materialPlatformValues) ? materialPlatformValues[materialPlatform] : "0";
+    bool hasMaterialPlatform = false;
+    for (auto& macro : options.Macros)
+        if (StringUtils::Compare(macro.Name, "MATERIAL_PLATFORM") == 0)
+        {
+            macro.Definition = materialPlatformValue;
+            hasMaterialPlatform = true;
+        }
+    if (!hasMaterialPlatform)
+        options.Macros.Add({ "MATERIAL_PLATFORM", materialPlatformValue });
+
     // Process shader source to collect metadata
     ShaderMeta meta;
     auto shaderFeatures = RenderTools::GetShaderProfileFeatures(options.Profile);
@@ -163,6 +179,14 @@ bool ShadersCompilation::Compile(ShaderCompilationOptions& options)
     if (ShaderProcessing::Parser::Process(options.TargetName, options.Source, options.SourceLength, options.Macros, options.Profile, shaderFeatures , &meta))
     {
         LOG(Warning, "Failed to parse source code.");
+        return true;
+    }
+
+    // An empty program set is not a usable shader. In particular, encrypted
+    // or damaged source can parse as ordinary text without any entry points.
+    if (meta.GetShadersCount() == 0)
+    {
+        LOG(Warning, "Shader '{}' has no entry points for this profile.", options.TargetName);
         return true;
     }
 
@@ -358,8 +382,8 @@ void ShadersCompilation::RegisterForShaderReloads(Asset* asset, const String& in
     // Add to collection
     const bool alreadyAdded = ShaderIncludesMap.ContainsKey(includedPath);
     auto& file = ShaderIncludesMap[includedPath];
-    ASSERT_LOW_LAYER(!file.Contains(asset));
-    file.Add(asset);
+    // Cache validation and compilation can register the same dependency again.
+    if (!file.Contains(asset)) file.Add(asset);
 
     if (!alreadyAdded)
     {

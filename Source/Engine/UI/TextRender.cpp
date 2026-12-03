@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "TextRender.h"
 #include "Engine/Core/Math/OrientedBoundingBox.h"
@@ -377,7 +379,7 @@ void TextRender::Draw(RenderContextBatch& renderContextBatch)
         return;
     Matrix world;
     renderContext.View.GetWorldMatrix(_transform, world);
-    auto drawState = renderContext.Buffers->GetGeometryDrawState(&GetScene()->Rendering, _sceneRenderingKey, this);
+    auto drawState = renderContext.Buffers->GetGeometryDrawState(GetScene() ? &GetScene()->Rendering : nullptr, _sceneRenderingKey, this);
     DrawPass drawModes = DrawModes;
     if (drawState && EnumHasAllFlags(renderContext.View.Flags, ViewFlags::OcclusionCulling) && renderContextBatch.Buffers->OcclusionCulling && !renderContextBatch.Buffers->OcclusionCulling->IsVisible(_box, *drawState))
     {
@@ -556,4 +558,27 @@ void TextRender::OnTransformChanged()
     BoundingSphere::FromBox(_box, _sphere);
     if (_sceneRenderingKey != -1)
         GetSceneRendering()->UpdateActor(this, _sceneRenderingKey);
+}
+
+void TextRender::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<TextRender, &TextRender::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+void TextRender::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineTextRenderProxy(this) : nullptr);
+}
+void TextRender::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<TextRender, &TextRender::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

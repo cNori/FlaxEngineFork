@@ -6,6 +6,7 @@
 #include "Engine/Renderer/RenderList.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/Particles/ParticleEffect.h"
+#include "Engine/Particles/ParticleEmitter.h"
 #include "Engine/Engine/Time.h"
 #include "Engine/Profiler/ProfilerCPU.h"
 #include "Engine/Debug/DebugDraw.h"
@@ -324,7 +325,24 @@ bool ParticleEmitterGraphCPUExecutor::ComputeBounds(ParticleEmitter* emitter, Pa
                 }
                 break;
             }
-            // Volumetric Fog Rendering
+            // Mesh volumes include rotated/scaled source geometry and blend padding.
+            case 406:
+            {
+                const auto* model = (Model*)module->Assets[0].Get();
+                if (!model || !model->IsLoaded() || _graph._attrScale < 0) break;
+                BoundingSphere modelSphere;
+                BoundingSphere::FromBox(model->GetBox(), modelSphere);
+                float maximumScale = 0;
+                byte* scale = bufferPtr + layout->Attributes[_graph._attrScale].Offset;
+                for (int32 i = 0; i < count; i++, scale += stride)
+                    maximumScale = Math::Max(maximumScale, ((Float3*)scale)->GetAbsolute().MaxValue());
+                float padding = module->Values.Count() > 4 ? Math::Max((float)module->Values[4], 0.0f) : 0.0f;
+                if (emitter->SimulationSpace == ParticlesSimulationSpace::Local)
+                    padding /= Math::Max(effect->GetScale().GetAbsolute().MinValue(), .0001f);
+                sphere.Radius += maximumScale * (modelSphere.Radius + modelSphere.Center.Length()) + padding;
+                break;
+            }
+            // Sphere volume rendering.
             case 405:
             {
                 // Find the maximum radius of the particle
@@ -344,7 +362,6 @@ bool ParticleEmitterGraphCPUExecutor::ComputeBounds(ParticleEmitter* emitter, Pa
                     maxRadius = 100.0f;
                 }
 
-                // Enlarge the emitter bounds sphere
                 sphere.Radius += maxRadius;
             }
             break;
@@ -452,7 +469,6 @@ void ParticleEmitterGraphCPUExecutor::Update(ParticleEmitter* emitter, ParticleE
     Init(emitter, effect, data, dt);
     auto& context = Context.Get();
     auto& cpu = data.Buffer->CPU;
-
     // Update particles
     if (cpu.Count > 0)
     {

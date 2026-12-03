@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "../Actor.h"
 #include "Engine/Core/Types/LayersMask.h"
@@ -16,6 +17,14 @@ API_CLASS(Attributes="ActorContextMenu(\"New/Visuals/Decal\"), ActorToolbox(\"Vi
 class FLAXENGINE_API Decal : public Actor
 {
     DECLARE_SCENE_OBJECT(Decal);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     Vector3 _size;
     OrientedBoundingBox _bounds;

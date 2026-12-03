@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../Actor.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 #include "Engine/Core/Math/BoundingFrustum.h"
 #include "Engine/Core/Math/Viewport.h"
 #include "Engine/Core/Math/Ray.h"
@@ -14,13 +15,12 @@
 #include "Engine/Graphics/Models/ModelInstanceEntry.h"
 #include "Engine/Content/Assets/Model.h"
 #endif
-#include "Engine/Graphics/RendererV2/RV2.h"
 
 /// <summary>
 /// Describes the camera projection and view. Provides information about how to render scene (viewport location and direction, etc.).
 /// </summary>
 API_CLASS(Sealed, Attributes="ActorContextMenu(\"New/Camera\"), ActorToolbox(\"Visuals\")")
-class FLAXENGINE_API Camera : public Actor, public ICamera
+class FLAXENGINE_API Camera : public Actor
 {
     DECLARE_SCENE_OBJECT(Camera);
 
@@ -37,6 +37,10 @@ class FLAXENGINE_API Camera : public Actor, public ICamera
     API_PROPERTY() static Camera* GetMainCamera();
 
 private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+
     BoundingFrustum _frustum;
 
     // Camera Settings
@@ -56,6 +60,10 @@ private:
 #endif
 
 public:
+    /// <summary>Layers contributing to this view's volume stack, independent from rendered geometry layers.</summary>
+    API_FIELD(Attributes="EditorDisplay(\"Volumes\")") LayersMask VolumeLayerMask;
+    /// <summary>Optional position used for local-volume blending. Defaults to this camera/view position.</summary>
+    API_FIELD(Attributes="EditorDisplay(\"Volumes\")") ScriptingObjectReference<Actor> VolumeAnchor;
     /// <summary>
     /// Gets the frustum.
     /// </summary>
@@ -263,6 +271,11 @@ private:
     void UpdateCache();
 
 public:
+    ~Camera() override;
+    /// <summary>Runtime transform identity used by the render pipeline.</summary>
+    API_PROPERTY(Attributes="HideInEditor") RenderTransformID GetRenderTransformID() const { return _pipelineRegistration.GetTransformID(); }
+    void Initialize() override;
+    void OnDeleteObject() override;
     // [Actor]
 #if USE_EDITOR
     BoundingBox GetEditorBoundingBox() const override;
@@ -281,18 +294,4 @@ protected:
 #if USE_EDITOR
     void BeginPlay(SceneBeginData* data) override;
 #endif
-
-    
-
-public:
-    // Inherited via ICamera
-    uint64 GetIC_RenderTypeId() override;
-    Matrix GetIC_Projection() override;
-    void* GetIC_WorldTransform() override { return (void*)&GetTransform(); }
-
-    // part of v2 renderer
-    void Collect(RenderCollectionContext& context) override
-    {
-        context.Compositor->Submit(context.Pipeline, static_cast<ICamera*>(this));
-    }
 };

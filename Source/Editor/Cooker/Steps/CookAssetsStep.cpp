@@ -10,6 +10,8 @@
 #include "Engine/Content/Asset.h"
 #include "Engine/Content/BinaryAsset.h"
 #include "Engine/Content/JsonAsset.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
+#include "Engine/Serialization/Serialization.h"
 #include "Engine/Content/AssetReference.h"
 #include "Engine/Content/Assets/Material.h"
 #include "Engine/Content/Assets/Shader.h"
@@ -360,7 +362,35 @@ bool CookAssetsStep::ProcessDefaultAsset(AssetCookData& options)
         // Use compact json
         rapidjson_flax::StringBuffer buffer;
         CompactJsonWriter writerObj(buffer);
-        asJsonAsset->Save(writerObj);
+        if (asJsonAsset->Save(writerObj))
+            return true;
+        // Cook a copy: editor viewport graphs never become part of the game pipeline.
+        auto* jsonAsset = dynamic_cast<JsonAsset*>(asJsonAsset);
+        auto* pipeline = jsonAsset ? jsonAsset->GetInstance<RenderPipeline>() : nullptr;
+        if (pipeline)
+        {
+            Array<RenderPipelineCompositorGraph> graphs;
+            if (!pipeline->GetCookedCompositorGraphs(graphs))
+                return true;
+            rapidjson_flax::StringBuffer graphBuffer;
+            CompactJsonWriter graphWriter(graphBuffer);
+            Serialization::Serialize(graphWriter, graphs, nullptr);
+            ISerializable::SerializeDocument document, graphDocument;
+            document.Parse(buffer.GetString());
+            graphDocument.Parse(graphBuffer.GetString());
+            if (document.HasParseError() || graphDocument.HasParseError() || !document.HasMember("Data"))
+                return true;
+            auto& body = document["Data"];
+            rapidjson_flax::Value value;
+            value.CopyFrom(graphDocument, document.GetAllocator());
+            if (body.HasMember("CompositorGraphs"))
+                body["CompositorGraphs"].Swap(value);
+            else
+                body.AddMember("CompositorGraphs", value, document.GetAllocator());
+            buffer.Clear();
+            CompactJsonWriter cookedWriter(buffer);
+            document.Accept(cookedWriter.GetWriter());
+        }
 
         // Store json data in the first chunk
         auto chunk = New<FlaxChunk>();

@@ -96,7 +96,10 @@ void TerrainMaterialShader::Bind(BindParameters& params)
     }
 
     // Select pipeline state based on current pass and render mode
-    CullMode cullMode = view.Pass == DrawPass::Depth ? CullMode::TwoSided : _info.CullMode;
+    const bool cullShadowBackfaces = params.RenderContext.IsShadowPass && EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::ShadowBackfaceCulling);
+    const CullMode depthCull = params.RenderContext.IsShadowPass ? (cullShadowBackfaces ? CullMode::Normal : CullMode::TwoSided) :
+        (EnumHasAnyFlags(_info.FeaturesFlags, MaterialFeaturesFlags::MaterialSettings) ? _info.CullMode : CullMode::TwoSided);
+    CullMode cullMode = view.Pass == DrawPass::Depth ? depthCull : _info.CullMode;
 #if USE_EDITOR
     if (IsRunningRadiancePass)
         cullMode = CullMode::TwoSided;

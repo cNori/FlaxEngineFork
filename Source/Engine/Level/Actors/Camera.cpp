@@ -1,7 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Camera.h"
-#include "Engine/Platform/StringUtils.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Level/SceneObjectsFactory.h"
 #include "Engine/Core/Math/Matrix.h"
 #include "Engine/Core/Math/Double4x4.h"
@@ -344,34 +345,6 @@ void Camera::BeginPlay(SceneBeginData* data)
     Actor::BeginPlay(data);
 }
 
-Matrix Camera::GetIC_Projection()
-{
-    Matrix projection;
-    // Adjust viewport rectangle
-    Viewport viewportRect = GetViewport();
-    viewportRect.Location += viewportRect.Size * Float2(ViewportRect.X, ViewportRect.Y);
-    viewportRect.Size *= Float2(ViewportRect.Z, ViewportRect.W);
-
-    // Create projection matrix
-    const float aspect = _customAspectRatio <= 0.0f ? viewportRect.GetAspectRatio() : _customAspectRatio;
-    if (_usePerspective)
-    {
-        Matrix::PerspectiveFov(_fov * DegreesToRadians, aspect, _near, _far, projection);
-    }
-    else
-    {
-        const float orthoSize = (_orthoSize > 0.0f ? _orthoSize : viewportRect.Height) * _orthoScale;
-        Matrix::Ortho(orthoSize * aspect, orthoSize, _near, _far, projection);
-    }
-    return projection;
-}
-
-uint64 Camera::GetIC_RenderTypeId()
-{
-    static const uint64 typeId = StringUtils::GetHashCode(TEXT("CameraActor"));
-    return typeId;
-}
-
 BoundingBox Camera::GetEditorBoundingBox() const
 {
     const Vector3 size(100);
@@ -487,6 +460,8 @@ void Camera::Serialize(SerializeStream& stream, const void* otherObj)
     SERIALIZE_MEMBER(OrthoSize, _orthoSize);
     SERIALIZE_MEMBER(OrthoScale, _orthoScale);
     SERIALIZE(RenderLayersMask);
+    SERIALIZE(VolumeLayerMask);
+    SERIALIZE(VolumeAnchor);
     SERIALIZE(RenderFlags);
     SERIALIZE(RenderMode);
     SERIALIZE(ViewportRect);
@@ -505,6 +480,8 @@ void Camera::Deserialize(DeserializeStream& stream, ISerializeModifier* modifier
     DESERIALIZE_MEMBER(OrthoSize, _orthoSize);
     DESERIALIZE_MEMBER(OrthoScale, _orthoScale);
     DESERIALIZE(RenderLayersMask);
+    DESERIALIZE(VolumeLayerMask);
+    DESERIALIZE(VolumeAnchor);
     DESERIALIZE(RenderFlags);
     DESERIALIZE(RenderMode);
     DESERIALIZE(ViewportRect);
@@ -540,4 +517,35 @@ void Camera::OnTransformChanged()
     Actor::OnTransformChanged();
 
     UpdateCache();
+    _pipelineRegistration.UpdateTransform();
+}
+
+
+void Camera::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineCameraProxy(this) : nullptr);
+}
+
+void Camera::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Camera, &Camera::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+
+void Camera::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<Camera, &Camera::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
+}
+
+Camera::~Camera()
+{
+    Renderer::PipelineChanged.Unbind<Camera, &Camera::RefreshRenderPipelineRegistration>(this);
 }

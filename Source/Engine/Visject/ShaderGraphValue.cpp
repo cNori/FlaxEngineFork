@@ -50,6 +50,27 @@ ShaderGraphValue::ShaderGraphValue(const Variant& v)
         if (Value.Find('.') == -1)
             Value = String::Format(TEXT("{:.1f}"), (float)v.AsDouble);
         break;
+    case VariantType::Int2:
+    {
+        const auto vv = v.AsInt2();
+        Type = VariantType::Int2;
+        Value = String::Format(TEXT("int2({0}, {1})"), vv.X, vv.Y);
+        break;
+    }
+    case VariantType::Int3:
+    {
+        const auto vv = v.AsInt3();
+        Type = VariantType::Int3;
+        Value = String::Format(TEXT("int3({0}, {1}, {2})"), vv.X, vv.Y, vv.Z);
+        break;
+    }
+    case VariantType::Int4:
+    {
+        const auto vv = v.AsInt4();
+        Type = VariantType::Int4;
+        Value = String::Format(TEXT("int4({0}, {1}, {2}, {3})"), vv.X, vv.Y, vv.Z, vv.W);
+        break;
+    }
     case VariantType::Float2:
     {
         const auto vv = v.AsFloat2();
@@ -175,6 +196,9 @@ ShaderGraphValue ShaderGraphValue::InitForZero(VariantType::Types type)
     case VariantType::Types::Uint:
         v = TEXT("0");
         break;
+    case VariantType::Types::Int2: v = TEXT("int2(0,0)"); break;
+    case VariantType::Types::Int3: v = TEXT("int3(0,0,0)"); break;
+    case VariantType::Types::Int4: v = TEXT("int4(0,0,0,0)"); break;
     case VariantType::Types::Float2:
     case VariantType::Types::Double2:
         v = TEXT("float2(0, 0)");
@@ -215,6 +239,9 @@ ShaderGraphValue ShaderGraphValue::InitForHalf(VariantType::Types type)
     case VariantType::Types::Uint:
         v = TEXT("0");
         break;
+    case VariantType::Int2: v = TEXT("int2(0,0)"); break;
+    case VariantType::Int3: v = TEXT("int3(0,0,0)"); break;
+    case VariantType::Int4: v = TEXT("int4(0,0,0,0)"); break;
     case VariantType::Types::Float2:
     case VariantType::Types::Double2:
         v = TEXT("float2(0.5, 0.5)");
@@ -250,6 +277,9 @@ ShaderGraphValue ShaderGraphValue::InitForOne(VariantType::Types type)
     case VariantType::Types::Uint:
         v = TEXT("1");
         break;
+    case VariantType::Int2: v = TEXT("int2(1,1)"); break;
+    case VariantType::Int3: v = TEXT("int3(1,1,1)"); break;
+    case VariantType::Int4: v = TEXT("int4(1,1,1,1)"); break;
     case VariantType::Types::Float2:
     case VariantType::Types::Double2:
         v = TEXT("float2(1, 1)");
@@ -275,6 +305,10 @@ ShaderGraphValue ShaderGraphValue::GetY() const
 {
     switch (Type)
     {
+    case VariantType::Int2:
+    case VariantType::Int3:
+    case VariantType::Int4:
+        return ShaderGraphValue(VariantType::Int, Value + _subs[1]);
     case VariantType::Float2:
     case VariantType::Float3:
     case VariantType::Float4:
@@ -291,6 +325,9 @@ ShaderGraphValue ShaderGraphValue::GetZ() const
 {
     switch (Type)
     {
+    case VariantType::Int3:
+    case VariantType::Int4:
+        return ShaderGraphValue(VariantType::Int, Value + _subs[2]);
     case VariantType::Float3:
     case VariantType::Float4:
     case VariantType::Double3:
@@ -305,6 +342,8 @@ ShaderGraphValue ShaderGraphValue::GetW() const
 {
     switch (Type)
     {
+    case VariantType::Int4:
+        return ShaderGraphValue(VariantType::Int, Value + _subs[3]);
     case VariantType::Float4:
     case VariantType::Double4:
         return ShaderGraphValue(VariantType::Types::Float, Value + _subs[3]);
@@ -319,6 +358,38 @@ ShaderGraphValue ShaderGraphValue::Cast(const ShaderGraphValue& v, VariantType::
     if (v.Type == to || v.Value.IsEmpty())
     {
         return v;
+    }
+
+    const auto isIntegerVector = [](VariantType::Types type) { return type == VariantType::Int2 || type == VariantType::Int3 || type == VariantType::Int4; };
+    if (isIntegerVector(v.Type) || isIntegerVector(to))
+    {
+        const auto width = [](VariantType::Types type) -> int32
+        {
+            switch (type)
+            {
+            case VariantType::Bool: case VariantType::Int: case VariantType::Uint: case VariantType::Float: case VariantType::Double: return 1;
+            case VariantType::Int2: case VariantType::Float2: case VariantType::Double2: return 2;
+            case VariantType::Int3: case VariantType::Float3: case VariantType::Double3: return 3;
+            case VariantType::Int4: case VariantType::Float4: case VariantType::Double4: case VariantType::Color: case VariantType::Quaternion: return 4;
+            default: return 0;
+            }
+        };
+        const int32 sourceWidth = width(v.Type), targetWidth = width(to);
+        if (sourceWidth && targetWidth)
+        {
+            const bool integer = to == VariantType::Int || isIntegerVector(to);
+            String type = to == VariantType::Bool ? TEXT("bool") : to == VariantType::Uint ? TEXT("uint") : integer ? TEXT("int") : TEXT("float");
+            if (targetWidth > 1) type += StringUtils::ToString(targetWidth);
+            String expression = type + TEXT("(");
+            for (int32 i = 0; i < targetWidth; i++)
+            {
+                if (i) expression += TEXT(", ");
+                if (sourceWidth == 1) expression += v.Value;
+                else if (i < sourceWidth) expression += TEXT("(") + v.Value + TEXT(")") + _subs[i];
+                else expression += TEXT("0");
+            }
+            return ShaderGraphValue(to, expression + TEXT(")"));
+        }
     }
 
     // Select format string

@@ -23,6 +23,11 @@ struct ShadowData
     float Bias;
     float CascadeBlendSize;
     uint TilesCount;
+#if SHADOWS_TEXTURE_ARRAY
+    bool HasOuterCascade;
+    float4 FogProfile;
+    float2 FogSettings;
+#endif
     float4 CascadeSplits;
 };
 
@@ -44,11 +49,19 @@ ShadowData LoadShadowsBuffer(Buffer<float4> shadowsBuffer, uint shadowsBufferAdd
     shadow.Sharpness = (packed0x & 0x000000ff) * (10.0f / 255.0f);
     shadow.Fade = ((packed0x & 0x0000ff00) >> 8) * (1.0f / 255.0f);
     shadow.TilesCount = ((packed0x & 0x00ff0000) >> 16);
+#if SHADOWS_TEXTURE_ARRAY
+    shadow.HasOuterCascade = (shadow.TilesCount & 0x10) != 0;
+    shadow.TilesCount &= 0x0f;
+#endif
     shadow.CascadeBlendSize = ((packed0x & 0xff000000) >> 24) * (1.0f / 255.0f);
     shadow.FadeDistance = vector0.y;
     shadow.NormalOffsetScale = vector0.z;
     shadow.Bias = vector0.w;
     shadow.CascadeSplits = vector1;
+#if SHADOWS_TEXTURE_ARRAY
+    shadow.FogProfile = shadowsBuffer.Load(shadowsBufferAddress + 2);
+    shadow.FogSettings = shadowsBuffer.Load(shadowsBufferAddress + 3).xy;
+#endif
     return shadow;
 }
 
@@ -56,7 +69,11 @@ ShadowData LoadShadowsBuffer(Buffer<float4> shadowsBuffer, uint shadowsBufferAdd
 ShadowTileData LoadShadowsBufferTile(Buffer<float4> shadowsBuffer, uint shadowsBufferAddress, uint tileIndex)
 {
     // This must match C++
+#if SHADOWS_TEXTURE_ARRAY
+    shadowsBufferAddress += tileIndex * 5 + 4;
+#else
     shadowsBufferAddress += tileIndex * 5 + 2;
+#endif
     ShadowTileData tile;
     tile.ShadowToAtlas = shadowsBuffer.Load(shadowsBufferAddress + 0);
     tile.WorldToShadow[0] = shadowsBuffer.Load(shadowsBufferAddress + 1);

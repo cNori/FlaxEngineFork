@@ -17,6 +17,8 @@ private:
         PipelineStateCache DefaultLightmap;
         PipelineStateCache Depth;
         PipelineStateCache DepthSkinned;
+        PipelineStateCache DepthClipped;
+        PipelineStateCache DepthClippedSkinned;
         PipelineStateCache MotionVectors;
         PipelineStateCache MotionVectorsSkinned;
         PipelineStateCache MotionVectorsSkinnedPerBone;
@@ -27,12 +29,12 @@ private:
         PipelineStateCache WireframeSkinned;
 #endif
 
-        FORCE_INLINE PipelineStateCache* GetPS(const DrawPass pass, const bool useLightmap, const bool useSkinning, const bool perBoneMotionBlur)
+        FORCE_INLINE PipelineStateCache* GetPS(const DrawPass pass, const bool useLightmap, const bool useSkinning, const bool perBoneMotionBlur, const bool depthClip)
         {
             switch (pass)
             {
             case DrawPass::Depth:
-                return useSkinning ? &DepthSkinned : &Depth;
+                return depthClip ? (useSkinning ? &DepthClippedSkinned : &DepthClipped) : (useSkinning ? &DepthSkinned : &Depth);
             case DrawPass::GBuffer:
             case DrawPass::GBuffer | DrawPass::GlobalSurfaceAtlas:
             case DrawPass::GlobalSurfaceAtlas:
@@ -57,6 +59,8 @@ private:
             DefaultLightmap.Release();
             Depth.Release();
             DepthSkinned.Release();
+            DepthClipped.Release();
+            DepthClippedSkinned.Release();
             MotionVectors.Release();
             MotionVectorsSkinned.Release();
 #if GPU_ENABLE_DEVELOPMENT
@@ -69,6 +73,7 @@ private:
     };
 
 private:
+    PipelineStateCache _closureCache[3];
     Cache _cache;
     Cache _cacheInstanced;
     bool _instanced;

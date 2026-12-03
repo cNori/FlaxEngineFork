@@ -16,6 +16,11 @@ void PS_GBuffer(
 		,out float4 Light : SV_Target0
 #if MATERIAL_BLEND == MATERIAL_BLEND_OPAQUE
 		// GBuffer
+#if FEATURE_LEVEL >= FEATURE_LEVEL_SM5
+        ,out float4 AOV0 : SV_Target5
+        ,out float4 AOV1 : SV_Target6
+        ,out float4 AOV2 : SV_Target7
+#endif
 		,out float4 RT0   : SV_Target1
 		,out float4 RT1   : SV_Target2
 		,out float4 RT2   : SV_Target3
@@ -39,7 +44,7 @@ void PS_GBuffer(
 	clip(material.Mask - MATERIAL_MASK_THRESHOLD);
 #endif
 
-#if USE_LIGHTMAP
+#if USE_LIGHTMAP && !MATERIAL_NODE_CLOSURES
 	float3 diffuseColor = GetDiffuseColor(material.Color, material.Metalness);
 	float3 specularColor = GetSpecularColor(material.Color, material.Specular, material.Metalness);
 
@@ -52,7 +57,10 @@ void PS_GBuffer(
 
 #if MATERIAL_BLEND == MATERIAL_BLEND_OPAQUE
 
-	// Pack material properties to GBuffer
+	#if FEATURE_LEVEL >= FEATURE_LEVEL_SM5
+    AOV0=material.AOV0;AOV1=material.AOV1;AOV2=material.AOV2;
+#endif
+    // Pack material properties to GBuffer
 	RT0 = float4(material.Color, material.AO);
 	RT1 = float4(material.WorldNormal * 0.5 + 0.5, MATERIAL_SHADING_MODEL * (1.0 / 3.0));
 	RT2 = float4(material.Roughness, material.Metalness, material.Specular, 0);

@@ -1,8 +1,10 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Particles.h"
+#include <cmath>
 #include "ParticleEffect.h"
 #include "Engine/Content/Assets/Model.h"
+#include "Engine/Content/Content.h"
 #include "Engine/Core/Collections/Sorting.h"
 #include "Engine/Engine/EngineService.h"
 #include "Engine/Engine/Time.h"
@@ -45,6 +47,7 @@ public:
     volatile intptr Ready = 0;
     GPUBuffer* VB = nullptr;
     GPUBuffer* IB = nullptr;
+    AssetReference<Model> SurfaceQuad;
     const static int32 VertexCount = 4;
     const static int32 IndexCount = 6;
 
@@ -76,8 +79,29 @@ public:
         return result;
     }
 
+    bool InitSurfaceQuad()
+    {
+        ScopeLock lock(RenderContext::GPULocker);
+        if (SurfaceQuad)
+            return false;
+        AssetReference<Model> model = Content::CreateVirtualAsset<Model>();
+        int32 meshCount = 1;
+        if (!model || model->SetupLODs(Span<int32>(&meshCount, 1)))
+            return true;
+        const Float3 positions[] = { Float3(-.5f, -.5f, 0), Float3(.5f, -.5f, 0), Float3(.5f, .5f, 0), Float3(-.5f, .5f, 0) };
+        const Float3 normals[] = { Float3::Forward, Float3::Forward, Float3::Forward, Float3::Forward };
+        const Float3 tangents[] = { Float3::Right, Float3::Right, Float3::Right, Float3::Right };
+        const Float2 uvs[] = { Float2(0, 0), Float2(1, 0), Float2(1, 1), Float2(0, 1) };
+        const uint16 indices[] = { 0, 1, 2, 0, 2, 3 };
+        if (model->LODs[0].Meshes[0].UpdateMesh(4, 2, positions, indices, normals, tangents, uvs))
+            return true;
+        SurfaceQuad = model;
+        return false;
+    }
+
     void Dispose()
     {
+        SurfaceQuad = nullptr;
         SAFE_DELETE_GPU_RESOURCE(VB);
         SAFE_DELETE_GPU_RESOURCE(IB);
     }
@@ -496,9 +520,47 @@ void DrawEmitterCPU(RenderContextBatch& renderContextBatch, ParticleBuffer* buff
         // Sprite Rendering
         case 400:
         {
-            const auto material = (MaterialBase*)module->Assets[0].Get();
+            auto material = (MaterialBase*)module->Assets[0].Get();
             const auto moduleDrawModes = module->Values.Count() > 3 ? (DrawPass)module->Values[3].AsInt : DrawPass::Default;
             auto dp = drawModes & moduleDrawModes & material->GetDrawModes();
+            if (material->IsSurface())
+            {
+                if (dp == DrawPass::None || SpriteRenderer.InitSurfaceQuad())
+                    break;
+                ParticleBufferCPUDataAccessor<Float3> positions(buffer, emitter->Graph.GetPositionAttributeOffset());
+                ParticleBufferCPUDataAccessor<Float2> sizes(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("SpriteSize"), -1));
+                ParticleBufferCPUDataAccessor<Float3> rotations(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("Rotation"), -1));
+                ParticleBufferCPUDataAccessor<float> random(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("Random"), -1));
+                if (!positions.IsValid() || !sizes.IsValid())
+                    break;
+                // Regular materials use a standard mesh layout. Keep the same billboard
+                // axes and UV orientation as the particle shader, including camera roll.
+                const auto& view = renderContextBatch.GetMainContext().View;
+                const Float3 cameraUp = view.IV.GetUp();
+                const Float3 emitterScale(drawCall.World.GetRight().Length(), drawCall.World.GetUp().Length(), 1);
+                auto& mesh = SpriteRenderer.SurfaceQuad->LODs[0].Meshes[0];
+                for (int32 i = 0; i < buffer->CPU.Count; i++)
+                {
+                    const Float3 position = Float3::Transform(positions[i], drawCall.World);
+                    Float3 direction = view.Position - position;
+                    if (direction.LengthSquared() < ZeroTolerance)
+                        direction = -view.Direction;
+                    direction.Normalize();
+                    Float3 up = -cameraUp;
+                    if (Math::Abs(Float3::Dot(direction, up)) > .999f)
+                        up = Math::Abs(direction.Y) > .999f ? Float3::Forward : Float3::Up;
+                    Quaternion orientation = Quaternion::LookRotation(direction, up);
+                    if (rotations.IsValid())
+                        orientation *= Quaternion::Euler(rotations[i]);
+                    const Transform transform(Vector3(position), orientation, Float3(sizes[i].X, sizes[i].Y, 1) * emitterScale);
+                    Matrix world;
+                    transform.GetWorld(world);
+                    mesh.Draw(renderContextBatch, material, world, staticFlags, false, dp,
+                        random.IsValid() ? random[i] : drawCall.PerInstanceRandom, sortOrder,
+                        drawCall.StencilValue, ShadowsCastingMode::DynamicOnly);
+                }
+                break;
+            }
             if (dp == DrawPass::None || SpriteRenderer.Init())
                 break;
             drawCall.Material = material;
@@ -524,6 +586,31 @@ void DrawEmitterCPU(RenderContextBatch& renderContextBatch, ParticleBuffer* buff
             // TODO: model LOD picking for particles?
             int32 lodIndex = 0;
             ModelLOD& lod = model->LODs[lodIndex];
+            if (material->IsSurface())
+            {
+                // Ordinary model materials use the same draw path as scene meshes.
+                // The normal render-list batching stage can combine these instances;
+                // the dedicated particle shader path below still reads the GPU stream.
+                ParticleBufferCPUDataAccessor<Float3> positions(buffer, emitter->Graph.GetPositionAttributeOffset());
+                ParticleBufferCPUDataAccessor<Float3> rotations(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("Rotation"), -1));
+                ParticleBufferCPUDataAccessor<Float3> scales(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("Scale"), -1));
+                ParticleBufferCPUDataAccessor<float> random(buffer, emitter->Graph.Layout.FindAttributeOffset(TEXT("Random"), -1));
+                if (!positions.IsValid()) break;
+                for (int32 i = 0; i < buffer->CPU.Count; i++)
+                {
+                    const Transform transform(Vector3(positions[i]),
+                        rotations.IsValid() ? Quaternion::Euler(rotations[i]) : Quaternion::Identity,
+                        scales.IsValid() ? scales[i] : Float3::One);
+                    Matrix local, world;
+                    transform.GetWorld(local);
+                    Matrix::Multiply(local, drawCall.World, world);
+                    for (auto& mesh : lod.Meshes)
+                        mesh.Draw(renderContextBatch, material, world, staticFlags, false, dp,
+                            random.IsValid() ? random[i] : drawCall.PerInstanceRandom, sortOrder,
+                            drawCall.StencilValue, ShadowsCastingMode::DynamicOnly);
+                }
+                break;
+            }
             for (int32 meshIndex = 0; meshIndex < lod.Meshes.Count(); meshIndex++)
             {
                 Mesh& mesh = lod.Meshes[meshIndex];
@@ -599,7 +686,16 @@ void DrawEmitterCPU(RenderContextBatch& renderContextBatch, ParticleBuffer* buff
 
             break;
         }
-        // Volumetric Fog Rendering
+        // Mesh SDF volume rendering.
+        case 406:
+        {
+            drawCall.Material = (MaterialBase*)module->Assets[1].Get();
+            drawCall.InstanceCount = 1;
+            drawCall.Particle.VolumetricFog.ParticleIndex = 0;
+            renderContextBatch.GetMainContext().List->VolumetricFogParticles.Add(drawCall);
+            break;
+        }
+        // Sphere volume rendering.
         case 405:
         {
             const auto material = (MaterialBase*)module->Assets[0].Get();
@@ -619,9 +715,10 @@ void DrawEmitterCPU(RenderContextBatch& renderContextBatch, ParticleBuffer* buff
                 // Submit draw call
                 // TODO: use instancing for volumetric fog particles (combine it with instanced circle rasterization into 3d texture)
                 drawCall.Particle.VolumetricFog.Position = positionData[i];
-                if (emitter->SimulationSpace == ParticlesSimulationSpace::Local)
-                    Float3::Transform(drawCall.Particle.VolumetricFog.Position, drawCall.World, drawCall.Particle.VolumetricFog.Position);
-                drawCall.Particle.VolumetricFog.Radius = hasRadius ? radiusData[i] : 100.0f;
+                Float3::Transform(drawCall.Particle.VolumetricFog.Position, drawCall.World, drawCall.Particle.VolumetricFog.Position);
+                const float radius = hasRadius ? radiusData[i] : 100.0f;
+                if (!std::isfinite(radius) || radius <= 0) continue;
+                drawCall.Particle.VolumetricFog.Radius = radius * drawCall.World.GetScaleVector().GetAbsolute().MaxValue();
                 drawCall.Particle.VolumetricFog.ParticleIndex = i;
                 renderContextBatch.GetMainContext().List->VolumetricFogParticles.Add(drawCall);
             }
@@ -1137,7 +1234,7 @@ void DrawEmitterGPU(RenderContextBatch& renderContextBatch, ParticleBuffer* buff
 
 #endif
 
-void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEffect* effect, DrawPass drawModes)
+void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEffect* effect, DrawPass drawModes, ParticleDrawTargets targets)
 {
     PROFILE_CPU();
     PROFILE_MEM(Particles);
@@ -1174,7 +1271,7 @@ void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEf
     const int8 sortOrder = effect->SortOrder;
 
     // Draw lights (only to into the main view)
-    if (drawMainView && renderContextBatch.GetMainContext().View.Pass != DrawPass::Depth)
+    if (EnumHasAnyFlags(targets, ParticleDrawTargets::Lights) && drawMainView && renderContextBatch.GetMainContext().View.Pass != DrawPass::Depth)
     {
         for (int32 emitterIndex = 0; emitterIndex < effect->Instance.Emitters.Count(); emitterIndex++)
         {
@@ -1193,6 +1290,12 @@ void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEf
     // Setup a draw call common data
     DrawCall drawCall;
     drawCall.PerInstanceRandom = effect->GetPerInstanceRandom();
+    const auto materialRotation = effect->GetOrientation();
+    drawCall.Particle.VolumetricFog.MaterialPosition = Float3(effect->GetPosition() - viewOrigin);
+    drawCall.Particle.VolumetricFog.MaterialRotation = Float4(materialRotation.X, materialRotation.Y, materialRotation.Z, materialRotation.W);
+    drawCall.Particle.VolumetricFog.MaterialScale = effect->GetScale();
+    drawCall.Particle.VolumetricFog.HasMaterialTransform = 1;
+
     drawCall.SetStencilValue(effect->GetLayer());
     drawCall.ObjectPosition = bounds.Center;
     drawCall.ObjectRadius = (float)bounds.Radius;
@@ -1216,17 +1319,21 @@ void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEf
         for (int32 moduleIndex = 0; moduleIndex < emitter->Graph.RenderModules.Count() && moduleIndex < 32; moduleIndex++)
         {
             auto module = emitter->Graph.RenderModules[moduleIndex];
+            if ((module->TypeID == 405 || module->TypeID == 406) ? EnumHasNoneFlags(targets, ParticleDrawTargets::Volumes)
+                                      : EnumHasNoneFlags(targets, ParticleDrawTargets::Geometry))
+                continue;
 
             switch (module->TypeID)
             {
             // Sprite Rendering
             case 400:
             {
-                const auto material = (MaterialBase*)module->Assets[0].Get();
+                auto material = (MaterialBase*)module->Assets[0].Get();
+                const bool surfaceSprite = buffer->Mode == ParticlesSimulationMode::CPU;
                 const auto moduleDrawModes = module->Values.Count() > 3 ? (DrawPass)module->Values[3].AsInt : DrawPass::Default;
                 if (!material ||
                     !material->IsReady() ||
-                    !material->IsParticle() ||
+                    !(material->IsParticle() || (surfaceSprite && material->IsSurface() && EnumHasAnyFlags(material->GetInfo().GetOutputFlags(), MaterialOutputFlags::Surface))) ||
                     (viewsDrawModes & material->GetDrawModes() & moduleDrawModes) == DrawPass::None
                 )
                     break;
@@ -1245,7 +1352,7 @@ void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEf
                 const auto material = (MaterialBase*)module->Assets[1].Get();
                 if (!material ||
                     !material->IsReady() ||
-                    !material->IsParticle() ||
+                    !(material->IsParticle() || (buffer->Mode == ParticlesSimulationMode::CPU && material->IsSurface() && EnumHasAnyFlags(material->GetInfo().GetOutputFlags(), MaterialOutputFlags::Surface))) ||
                     (viewsDrawModes & material->GetDrawModes() & moduleDrawModes) == DrawPass::None
                 )
                     break;
@@ -1266,14 +1373,26 @@ void Particles::DrawParticles(RenderContextBatch& renderContextBatch, ParticleEf
                 renderModulesIndices |= 1u << moduleIndex;
                 break;
             }
-            // Volumetric Fog Rendering
+            // Mesh SDF volume rendering (CPU simulation backend).
+            case 406:
+            {
+                const auto model = (Model*)module->Assets[0].Get();
+                const auto material = (MaterialBase*)module->Assets[1].Get();
+                if (buffer->Mode != ParticlesSimulationMode::CPU || !drawMainView || !model || !model->IsLoaded() ||
+                    model->LODs.IsEmpty() || !material || !material->IsReady() || !material->IsSurface() ||
+                    EnumHasNoneFlags(material->GetInfo().GetOutputFlags(), MaterialOutputFlags::Volume)) break;
+                renderModulesIndices |= 1u << moduleIndex;
+                break;
+            }
+            // Sphere volume rendering.
             case 405:
             {
                 const auto material = (MaterialBase*)module->Assets[0].Get();
                 if (!material ||
                     !material->IsReady() ||
-                    material->GetInfo().Domain != MaterialDomain::VolumeParticle ||
-                    (renderContextBatch.GetMainContext().View.Flags & ViewFlags::Fog) == ViewFlags::None ||
+                    !(material->GetInfo().Domain == MaterialDomain::VolumeParticle ||
+                      (material->IsSurface() && EnumHasAnyFlags(material->GetInfo().GetOutputFlags(), MaterialOutputFlags::Volume))) ||
+                    (material->GetInfo().Domain == MaterialDomain::VolumeParticle && EnumHasNoneFlags(renderContextBatch.GetMainContext().View.Flags, ViewFlags::Fog)) ||
                     !drawMainView
                 )
                     break;
@@ -1616,7 +1735,15 @@ void ParticlesSystem::Job(int32 index)
         }
     }
     if (anyEmitterNotReady)
+    {
+        // Waiting for emitter assets pauses the simulation instead of accumulating a catch-up burst.
+        bool scaled = effect->UseTimeScale;
+#if USE_EDITOR
+        if (!Editor::IsPlayMode) scaled = false;
+#endif
+        instance.LastUpdateTime = scaled ? Time : UnscaledTime;
         return;
+    }
 #if COMPILE_WITH_PROFILER && TRACY_ENABLE
     const StringView particleSystemName(particleSystem->GetPath());
     ZoneName(*particleSystemName, particleSystemName.Length());
@@ -1705,7 +1832,7 @@ void ParticlesSystem::Job(int32 index)
         // Calculate new time position
         const float startTime = (float)track.AsEmitter.StartFrame / fps;
         const float durationTime = (float)track.AsEmitter.DurationFrames / fps;
-        const bool canSpawn = startTime <= instance.Time && instance.Time <= startTime + durationTime && effect->CanSpawn;
+        const bool canSpawn = (startTime <= instance.Time && instance.Time <= startTime + durationTime) && effect->CanSpawn;
 
         // Update instance data
         data.Sync(effect->Instance, particleSystem, track.AsEmitter.Index);
@@ -1820,4 +1947,39 @@ void ParticlesSystem::PostExecute(TaskGraph* graph)
             Pool.Remove(i);
     }
     PoolLocker.Unlock();
+}
+
+Model* Particles::GetVolumeModel(const DrawCall& draw)
+{
+    const auto* module = draw.Particle.Module;
+    return module && module->TypeID == 406 && module->Assets.Count() >= 2 ? (Model*)module->Assets[0].Get() : nullptr;
+}
+
+float Particles::GetVolumeBlendRadius(const DrawCall& draw)
+{
+    const auto* module = draw.Particle.Module;
+    const float value = module && module->TypeID == 406 && module->Values.Count() > 4 ? (float)module->Values[4] : 0.0f;
+    return std::isfinite(value) ? Math::Clamp(value, 0.0f, 1000000.0f) : 0.0f;
+}
+
+bool Particles::GetVolumeParticleBounds(ParticleBuffer* buffer, int32 index, Model* model, const Matrix& emitterWorld, BoundingBox& bounds)
+{
+    if (!model || !model->IsLoaded() || model->LODs.IsEmpty() || !buffer || buffer->Mode != ParticlesSimulationMode::CPU || index < 0 || index >= buffer->CPU.Count)
+        return false;
+    const int32 position = buffer->Layout->FindAttributeOffset(TEXT("Position"), -1);
+    const int32 rotation = buffer->Layout->FindAttributeOffset(TEXT("Rotation"), -1);
+    const int32 scale = buffer->Layout->FindAttributeOffset(TEXT("Scale"), -1);
+    if (position < 0) return false;
+    const auto* particle = buffer->GetParticleCPU(index);
+    const Float3 p = *(const Float3*)(particle + position);
+    const Float3 r = rotation >= 0 ? *(const Float3*)(particle + rotation) : Float3::Zero;
+    const Float3 s = scale >= 0 ? *(const Float3*)(particle + scale) : Float3::One;
+    if (p.IsNanOrInfinity() || r.IsNanOrInfinity() || s.IsNanOrInfinity() || s.GetAbsolute().MinValue() < .00001f) return false;
+    Matrix local, world;
+    Transform(Vector3(p), Quaternion::Euler(r), s).GetWorld(local);
+    Matrix::Multiply(local, emitterWorld, world);
+    const auto& sdf = model->SDF;
+    const BoundingBox source = sdf.Texture && sdf.MaxDistance > 0 ? BoundingBox(sdf.LocalBoundsMin, sdf.LocalBoundsMax) : model->GetBox();
+    BoundingBox::Transform(source, world, bounds);
+    return true;
 }

@@ -4,6 +4,28 @@ namespace FlaxEngine
 {
     partial struct MaterialInfo
     {
+        /// <summary>Independent graph output capabilities for renderer pass selection.</summary>
+        [NoSerialize, HideInEditor]
+        public MaterialOutputFlags OutputFlags
+        {
+            get
+            {
+                var result = MaterialOutputFlags.None;
+                if ((UsageFlags & MaterialUsageFlags.ExplicitOutputs) != 0)
+                {
+                    if ((UsageFlags & MaterialUsageFlags.SurfaceOutput) != 0) result |= MaterialOutputFlags.Surface;
+                    if ((UsageFlags & MaterialUsageFlags.VolumeOutput) != 0) result |= MaterialOutputFlags.Volume;
+                    if ((UsageFlags & MaterialUsageFlags.DisplacementOutput) != 0) result |= MaterialOutputFlags.Displacement;
+                }
+                else
+                {
+                    result |= Domain == MaterialDomain.VolumeParticle ? MaterialOutputFlags.Volume : MaterialOutputFlags.Surface;
+                    if ((UsageFlags & MaterialUsageFlags.UseDisplacement) != 0) result |= MaterialOutputFlags.Displacement;
+                }
+                return result;
+            }
+        }
+
         /// <summary>
         /// Creates the default <see cref="MaterialInfo"/>.
         /// </summary>

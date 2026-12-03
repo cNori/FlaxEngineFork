@@ -92,13 +92,14 @@ GPUContextDX11::~GPUContextDX11()
 
 void GPUContextDX11::FrameBegin()
 {
+    _drawPredicate = nullptr;
+    _drawPredicateID = 0;
     // Base
     GPUContext::FrameBegin();
 
     // Setup
     _flushOnDispatch = false;
     _depthBounds = false;
-    _reverseDepthComparison = false;
     _omDirtyFlag = false;
     _uaDirtyFlag = false;
     _cbDirtyFlag = false;
@@ -539,7 +540,9 @@ void GPUContextDX11::DrawInstanced(uint32 verticesCount, uint32 instanceCount, i
         return;
     onDrawCall();
     ASSERT(CurrentPrimitiveTopology != 0);
+    if (_drawPredicate) _context->SetPredication(_drawPredicate, FALSE);
     _context->DrawInstanced(verticesCount, instanceCount, startVertex, startInstance);
+    if (_drawPredicate) _context->SetPredication(nullptr, FALSE);
     RENDER_STAT_DRAW_CALL(verticesCount * instanceCount, verticesCount * instanceCount / 3);
 }
 
@@ -548,7 +551,9 @@ void GPUContextDX11::DrawIndexedInstanced(uint32 indicesCount, uint32 instanceCo
     if (_currentState == nullptr)
         return;
     onDrawCall();
+    if (_drawPredicate) _context->SetPredication(_drawPredicate, FALSE);
     _context->DrawIndexedInstanced(indicesCount, instanceCount, startIndex, startVertex, startInstance);
+    if (_drawPredicate) _context->SetPredication(nullptr, FALSE);
     RENDER_STAT_DRAW_CALL(indicesCount * instanceCount, indicesCount / 3 * instanceCount);
 }
 
@@ -559,7 +564,9 @@ void GPUContextDX11::DrawInstancedIndirect(GPUBuffer* bufferForArgs, uint32 offs
     ASSERT(bufferForArgs && EnumHasAnyFlags(bufferForArgs->GetFlags(), GPUBufferFlags::Argument));
     const auto bufferForArgsDX11 = static_cast<GPUBufferDX11*>(bufferForArgs);
     onDrawCall();
+    if (_drawPredicate) _context->SetPredication(_drawPredicate, FALSE);
     _context->DrawInstancedIndirect(bufferForArgsDX11->GetBuffer(), offsetForArgs);
+    if (_drawPredicate) _context->SetPredication(nullptr, FALSE);
     RENDER_STAT_DRAW_CALL(0, 0);
 }
 
@@ -570,8 +577,24 @@ void GPUContextDX11::DrawIndexedInstancedIndirect(GPUBuffer* bufferForArgs, uint
     ASSERT(bufferForArgs && EnumHasAnyFlags(bufferForArgs->GetFlags(), GPUBufferFlags::Argument));
     const auto bufferForArgsDX11 = static_cast<GPUBufferDX11*>(bufferForArgs);
     onDrawCall();
+    if (_drawPredicate) _context->SetPredication(_drawPredicate, FALSE);
     _context->DrawIndexedInstancedIndirect(bufferForArgsDX11->GetBuffer(), offsetForArgs);
+    if (_drawPredicate) _context->SetPredication(nullptr, FALSE);
     RENDER_STAT_DRAW_CALL(0, 0);
+}
+
+bool GPUContextDX11::SetDrawPredicate(uint64 queryID)
+{
+    _drawPredicate = nullptr;
+    _drawPredicateID = 0;
+    if (!queryID) return true;
+    GPUQueryDX11 id; id.Raw = queryID;
+    if (id.Type != (uint16)GPUQueryType::BinaryOcclusion || id.Index >= _device->_queries.Count()) return false;
+    auto& query = _device->_queries[id.Index];
+    if (query.Type != GPUQueryType::BinaryOcclusion || (query.State != GPUQueryDataDX11::End && query.State != GPUQueryDataDX11::Finished) || query.Discarded || id.Padding != query.Generation) return false;
+    _drawPredicate = static_cast<ID3D11Predicate*>(query.Query);
+    _drawPredicateID = queryID;
+    return true;
 }
 
 uint64 GPUContextDX11::BeginQuery(GPUQueryType type)
@@ -586,6 +609,8 @@ uint64 GPUContextDX11::BeginQuery(GPUQueryType type)
     }
     else
     {
+        // Unavailable queries conservatively leave their draw visible.
+        if (_device->_queries.Count() >= MAX_uint16) return 0;
         // Add a new query
         queryIndex = _device->_queries.Count();
         auto& query = _device->_queries.AddOne();
@@ -604,7 +629,15 @@ uint64 GPUContextDX11::BeginQuery(GPUQueryType type)
             break;
         }
         queryDesc.MiscFlags = 0;
-        HRESULT hr = _device->GetDevice()->CreateQuery(&queryDesc, &query.Query);
+        HRESULT hr;
+        if (type == GPUQueryType::BinaryOcclusion)
+        {
+            ID3D11Predicate* predicate = nullptr;
+            hr = _device->GetDevice()->CreatePredicate(&queryDesc, &predicate);
+            query.Query = predicate;
+        }
+        else
+            hr = _device->GetDevice()->CreateQuery(&queryDesc, &query.Query);
         LOG_DIRECTX_RESULT_WITH_RETURN(hr, 0);
         if (type == GPUQueryType::Timer)
         {
@@ -620,7 +653,9 @@ uint64 GPUContextDX11::BeginQuery(GPUQueryType type)
     GPUQueryDX11 q = {};
     q.Type = (uint16)type;
     q.Index = queryIndex;
-    q.Padding = 1; // Ensure Raw is never 0, even for the first query
+    // A discarded/expired handle must not refer to a later use of the same pooled query.
+    q.Padding = ++_device->_queries[queryIndex].Generation;
+    if (!q.Padding) q.Padding = ++_device->_queries[queryIndex].Generation;
 
     // Begin query
     {
@@ -628,6 +663,7 @@ uint64 GPUContextDX11::BeginQuery(GPUQueryType type)
         ASSERT_LOW_LAYER(query.State == GPUQueryDataDX11::Ready);
         ASSERT_LOW_LAYER(query.Type == type);
         query.State = GPUQueryDataDX11::Begin;
+        query.Discarded = false;
         query.TTL = 50; // Auto-destroy after some frames when user fails to call GetQueryResult
         auto context = _device->GetIM();
         if (type == GPUQueryType::Timer)
@@ -652,7 +688,9 @@ void GPUContextDX11::EndQuery(uint64 queryID)
     // End query
     GPUQueryDX11 q;
     q.Raw = queryID;
+    if (q.Index >= _device->_queries.Count()) return;
     auto& query = _device->_queries[q.Index];
+    if (q.Padding != query.Generation || q.Type != (uint16)query.Type) return;
     ASSERT_LOW_LAYER(query.State == GPUQueryDataDX11::Begin);
     query.State = GPUQueryDataDX11::End;
     auto context = _device->GetIM();
@@ -705,24 +743,6 @@ GPUPipelineState* GPUContextDX11::GetState() const
     return _currentState;
 }
 
-void GPUContextDX11::SetReverseDepthComparison(bool reverse)
-{
-    if (_reverseDepthComparison == reverse)
-        return;
-    _reverseDepthComparison = reverse;
-    BindDepthStencilState();
-}
-
-void GPUContextDX11::BindDepthStencilState()
-{
-    auto* state = _currentState ? (_reverseDepthComparison ? _currentState->ReversedDepthStencilState : _currentState->DepthStencilState) : nullptr;
-    if (CurrentDepthStencilState != state)
-    {
-        CurrentDepthStencilState = state;
-        _context->OMSetDepthStencilState(state, CurrentStencilRef);
-    }
-}
-
 void GPUContextDX11::SetState(GPUPipelineState* state)
 {
     if (_currentState != state)
@@ -731,6 +751,7 @@ void GPUContextDX11::SetState(GPUPipelineState* state)
 
         ID3D11BlendState* blendState = nullptr;
         ID3D11RasterizerState* rasterizerState = nullptr;
+        ID3D11DepthStencilState* depthStencilState = nullptr;
         GPUShaderProgramVSDX11* vs = nullptr;
 #if GPU_ALLOW_TESSELLATION_SHADERS
         GPUShaderProgramHSDX11* hs = nullptr;
@@ -746,6 +767,8 @@ void GPUContextDX11::SetState(GPUPipelineState* state)
             ASSERT(_currentState->IsValid());
             blendState = _currentState->BlendState;
             rasterizerState = _device->RasterizerStates[_currentState->RasterizerStateIndex];
+            //depthStencilState = _device->DepthStencilStates2[_currentState->DepthStencilStateIndex];
+            depthStencilState = _currentState->DepthStencilState;
             ASSERT(_currentState->VS != nullptr);
             vs = _currentState->VS;
 #if GPU_ALLOW_TESSELLATION_SHADERS
@@ -761,7 +784,11 @@ void GPUContextDX11::SetState(GPUPipelineState* state)
 
         // Per pipeline stage state caching
         bool shaderEnabled = false;
-        BindDepthStencilState();
+        if (CurrentDepthStencilState != depthStencilState)
+        {
+            CurrentDepthStencilState = depthStencilState;
+            _context->OMSetDepthStencilState(depthStencilState, CurrentStencilRef);
+        }
         if (CurrentRasterizerState != rasterizerState)
         {
             CurrentRasterizerState = rasterizerState;

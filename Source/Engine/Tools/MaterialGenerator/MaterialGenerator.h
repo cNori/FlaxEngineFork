@@ -115,9 +115,43 @@ private:
     Array<MaterialLayer*> _layers;
     Array<MaterialGraphBox*, FixedAllocation<16>> _vsToPsInterpolants;
     MaterialTreeType _treeType;
+    bool _volumeOutput = false;
+    bool _unsupportedInput = false;
+    Array<Node*> _repeatStack;
+    struct UtilityField
+    {
+        String Name;
+        Value Data;
+    };
+    struct UtilityClosure
+    {
+        Node* Output = nullptr;
+        Dictionary<Box*, Value> Captures;
+    };
+    Dictionary<String, Array<UtilityField>> _utilityBundles;
+    Dictionary<String, UtilityClosure> _utilityClosures;
+    Array<Node*> _utilityCalls;
+    Value DefaultUtilityValue(ValueType type);
+    Value ReadUtilityValue(Box* input, int32 valueIndex, ValueType type);
+    Value ConvertUtilityValue(const Value& source, ValueType target, Node* caller);
+    Value SelectUtilityValue(const Value& condition, const Value& a, const Value& b, Node* caller, int32 depth = 0);
+    bool UtilityStaticExpression(Box* source, String& expression, int32 depth = 0);
+    void ResolveUtilityShaderDeclaration(Box* source, MaterialInfo& info, int32 depth);
+
     MaterialLayer* _treeLayer = nullptr;
     String _treeLayerVarName;
     MaterialValue _ddx, _ddy, _cameraVector;
+    void InvalidateExecutionCache() override;
+    void ProcessSurfaceShader(Box* box, Node* node, Value& value);
+    void WriteShaderDefaults(const Value& value, bool transparent);
+    void ProcessSimpleShader(Box* box, Node* node, Value& value);
+    bool _extendedLighting = false;
+    bool _extendedRayQueries = false;
+    bool _lightEvaluationContext = false;
+    void ProcessBlenderExtended(Box* box, Node* node, Value& value);
+    bool WriteBlenderOutputs(MaterialLayer* layer,const Value& material);
+    void ProcessMixShader(Box* box, Node* node, Value& value);
+    void ResolveShaderDeclaration(Box* box, MaterialInfo& info, int32 depth = 0);
 
 public:
     MaterialGenerator();
@@ -166,6 +200,12 @@ private:
 
     void ProcessGroupLayers(Box* box, Node* node, Value& value);
     void ProcessGroupMaterial(Box* box, Node* node, Value& value);
+    void ProcessExternalScript(Box* box, Node* node, Value& value);
+    void ProcessBlenderUtilities(Box* box, Node* node, Value& value);
+    void ProcessBlenderInput(Box* box, Node* node, Value& value);
+    void ProcessBlenderUtility(Box* box, Node* node, Value& value);
+    void ProcessBlenderCurve(Box* box, Node* node, Value& value);
+    void ProcessBlenderImage(Box* box, Node* node, Value& value);
     void ProcessGroupMath(Box* box, Node* node, Value& value);
     void ProcessGroupParameters(Box* box, Node* node, Value& value);
     void ProcessGroupTextures(Box* box, Node* node, Value& value);

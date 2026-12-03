@@ -203,6 +203,42 @@ protected:
     Array<Node*, FixedAllocation<SHADER_GRAPH_MAX_CALL_STACK>> _callStack;
     Array<Graph*, FixedAllocation<32>> _graphStack;
 
+    Dictionary<String, String> _structureDefinitions;
+    Dictionary<Box*, Value> _shaderResults;
+    Dictionary<String, Value> _temporaryValues;
+    Dictionary<Node*, Value> _loopIndices;
+    Array<Node*> _executionStack;
+    Graph* _temporaryGraph = nullptr;
+    Box* _executionOutput = nullptr;
+    bool _executionCompleted = false;
+    int32 _controlFlowDepth = 0;
+    Array<Node*> _temporaryInitStack;
+    Node* FindTemporaryDeclaration(const String& name);
+    Value EnsureTemporary(const String& name, Node* caller);
+    void InitializeTemporaries();
+    void GenerateExecution(Node* shader);
+    void EmitExecution(Box* output);
+    virtual void InvalidateExecutionCache();
+    ValueType GetTemporaryType(Node* node);
+    void ProcessControlFlowValue(Box* box, Node* node, Value& value);
+    void ProcessBufferRead(Box* box, Node* node, Value& value);
+    void ProcessCustomCode(Box* box, Node* node, Value& value);
+    struct ExecutionScope
+    {
+        ShaderGenerator& Owner;
+        bool Active;
+        Dictionary<Box*, Value> Shaders;
+        Dictionary<String, Value> Temps;
+        Dictionary<Node*, Value> Indices;
+        Array<Node*> Stack;
+        Graph* TemporaryGraph = nullptr;
+        Box* Output = nullptr;
+        bool Completed = false;
+        int32 Depth = 0;
+        ExecutionScope(ShaderGenerator& owner, Node* shader);
+        ~ExecutionScope();
+    };
+
 public:
     /// <summary>
     /// Initializes a new instance of the <see cref="ShaderGenerator"/> class.

@@ -1013,6 +1013,16 @@ void GPUDeviceDX11::DrawEnd()
     }
 }
 
+void GPUDeviceDX11::DiscardQuery(uint64 queryID)
+{
+    if (!queryID) return;
+    GPUQueryDX11 id; id.Raw = queryID;
+    if (id.Index >= _queries.Count() || id.Type != (uint16)_queries[id.Index].Type || id.Padding != _queries[id.Index].Generation) return;
+    auto& query = _queries[id.Index];
+    query.Discarded = true;
+    if (query.State == GPUQueryDataDX11::End) query.State = GPUQueryDataDX11::Finished;
+}
+
 bool GPUDeviceDX11::GetQueryResult(uint64 queryID, uint64& result, bool wait)
 {
     if (!queryID)
@@ -1020,7 +1030,9 @@ bool GPUDeviceDX11::GetQueryResult(uint64 queryID, uint64& result, bool wait)
 
     GPUQueryDX11 q;
     q.Raw = queryID;
+    if (q.Index >= _queries.Count()) return false;
     auto& query = _queries[q.Index];
+    if (q.Type != (uint16)query.Type || q.Padding != query.Generation || query.Discarded) return false;
     if (query.State == GPUQueryDataDX11::Finished)
     {
         // Use resolved result
@@ -1064,14 +1076,14 @@ RETRY:
     else if (q.Type == (uint16)GPUQueryType::Occlusion)
     {
         UINT64 data;
-        hasData = context->GetData(query.Query, &data, sizeof(data), 0) == S_OK;
+        hasData = context->GetData(query.Query, &data, sizeof(data), wait ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
         if (hasData)
             result = data;
     }
     else
     {
         BOOL data;
-        hasData = context->GetData(query.Query, &data, sizeof(data), 0) == S_OK;
+        hasData = context->GetData(query.Query, &data, sizeof(data), wait ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
         if (hasData)
             result = data ? 1 : 0;
     }

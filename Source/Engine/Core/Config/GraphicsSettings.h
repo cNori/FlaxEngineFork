@@ -3,12 +3,13 @@
 #pragma once
 
 #include "Engine/Core/Config/Settings.h"
+#include "Engine/Content/JsonAssetReference.h"
 #include "Engine/Graphics/Enums.h"
 #include "Engine/Graphics/PostProcessSettings.h"
-#include "Engine/Content/JsonAssetReference.h"
-#include "Engine/Graphics/RendererV2/RenderPipelineGraphicSettings.h"
 
 class FontAsset;
+class RenderPipeline;
+class VolumeProfile;
 
 /// <summary>
 /// Graphics rendering settings.
@@ -51,14 +52,16 @@ public:
 
 public:
     /// <summary>
+    /// The render pipeline asset loaded during engine startup. Leave empty to use the default renderer. Changes take effect after restarting the editor or game.
+    /// </summary>
+    API_FIELD(Attributes="EditorOrder(0), EditorDisplay(\"General\", \"Render Pipeline\")")
+    JsonAssetReference<RenderPipeline> PipelineAsset;
+
+    /// <summary>
     /// Enables rendering synchronization with the refresh rate of the display device to avoid "tearing" artifacts.
     /// </summary>
     API_FIELD(Attributes="EditorOrder(20), EditorDisplay(\"General\", \"Use V-Sync\")")
     bool UseVSync = false;
-
-    /// <summary>Graphics configuration loaded by the built-in V2 render pipeline at startup.</summary>
-    API_FIELD(Attributes="EditorDisplay(\"Renderer V2\", \"Pipeline Graphics Settings\")")
-    JsonAssetReference<RenderPipelineGraphicSettings> RendererV2Settings;
 
 public:
     /// <summary>
@@ -72,7 +75,6 @@ public:
     /// </summary>
     API_FIELD(Attributes="EditorOrder(1100), EditorDisplay(\"Quality\", \"SSR Quality\")")
     Quality SSRQuality = Quality::High;
-
     /// <summary>
     /// Screen Space Ambient Occlusion quality setting.
     /// </summary>
@@ -84,6 +86,14 @@ public:
     /// </summary>
     API_FIELD(Attributes="EditorOrder(1250), EditorDisplay(\"Quality\")")
     Quality VolumetricFogQuality = Quality::High;
+
+    /// <summary>Particle volume sampling quality. Controls screen/depth sampling and smoothly weighted particle material contributors (2/4/8/all). Medium balances detail and GPU cost.</summary>
+    API_FIELD(Attributes="EditorOrder(1252), EditorDisplay(\"Quality\", \"Particle Volume Quality\")")
+    Quality ParticleVolumeQuality = Quality::Medium;
+
+    /// <summary>Target number of material samples along a volume ray, shared across the particle union. The volume grid requires at least one filtered sample per depth cell. Higher values improve density integration at greater GPU cost.</summary>
+    API_FIELD(Attributes="EditorOrder(1251), EditorDisplay(\"Quality\", \"Volumetric Ray March Samples\"), Limit(1, 1024)")
+    int32 VolumetricRayMarchSamples = 64;
 
     /// <summary>
     /// The shadows quality.
@@ -207,11 +217,21 @@ public:
     RenderColorFormats RenderColorFormat = RenderColorFormats::R11G11B10;
 
 public:
-    /// <summary>
-    /// The default Post Process settings. Can be overridden by PostFxVolume on a level locally, per camera or for a whole map.
-    /// </summary>
-    API_FIELD(Attributes="EditorOrder(10000), EditorDisplay(\"Post Process Settings\", EditorDisplayAttribute.InlineStyle)")
-    PostProcessSettings PostProcessSettings;
+    /// <summary>Baseline volume profile applied before scene volumes. Empty applies no effects.</summary>
+    API_FIELD(Attributes="EditorOrder(10000), EditorDisplay(\"Volumes\", \"Default Volume Profile\")")
+    JsonAssetReference<VolumeProfile> DefaultVolumeProfile;
+
+    /// <summary>World-space GI configuration, independent of volume profiles and SSR.</summary>
+    API_FIELD(Attributes="EditorOrder(2140), CustomEditorAlias(\"FlaxEditor.CustomEditors.Dedicated.GlobalGISettingsEditor\"), EditorDisplay(\"Global Illumination\", EditorDisplayAttribute.InlineStyle)")
+    GlobalIlluminationSettings GlobalIllumination;
+
+    /// <summary>Global anti-aliasing mode consumed by the graph's AA stage.</summary>
+    API_FIELD(Attributes="EditorOrder(1050), EditorDisplay(\"Quality\", \"Anti Aliasing\")")
+    AntialiasingMode AntiAliasing = AntialiasingMode::TemporalAntialiasing;
+
+    /// <summary>Global reflection fallback source. Screen-space reflections remain independent of GI.</summary>
+    API_FIELD(Attributes="EditorOrder(1150), EditorDisplay(\"Quality\", \"Reflections\")")
+    ReflectionsMode Reflections = ReflectionsMode::EnvironmentProbes;
 
 public:
     /// <summary>

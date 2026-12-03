@@ -1,4 +1,6 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 
 #include "Cloth.h"
 #include "Engine/Core/Log.h"
@@ -498,6 +500,9 @@ void Cloth::OnDisable()
 
 void Cloth::OnDeleteObject()
 {
+    Renderer::PipelineChanged.Unbind<Cloth, &Cloth::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
     DestroyCloth();
 
     Actor::OnDeleteObject();
@@ -1113,4 +1118,19 @@ void Cloth::RunClothDeformer(const MeshBase* mesh, MeshDeformationData& deformat
 
     PhysicsBackend::UnlockClothParticles(_cloth);
 #endif
+}
+
+void Cloth::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineClothProxy(this) : nullptr);
+}
+void Cloth::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<Cloth, &Cloth::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
 }

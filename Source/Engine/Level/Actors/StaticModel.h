@@ -3,8 +3,7 @@
 #pragma once
 
 #include "ModelInstanceActor.h"
-#include "Engine/Graphics/RendererV2/IVisualData.h"
-#include "Engine/Graphics/RendererV2/StaticMeshRenderData.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 #include "Engine/Content/Assets/Model.h"
 #include "Engine/Renderer/Lightmaps.h"
 
@@ -12,10 +11,14 @@
 /// Renders model on the screen.
 /// </summary>
 API_CLASS(Attributes="ActorContextMenu(\"New/Model\"), ActorToolbox(\"Visuals\")")
-class FLAXENGINE_API StaticModel : public ModelInstanceActor, IAssetReference, public IVisualData
+class FLAXENGINE_API StaticModel : public ModelInstanceActor, IAssetReference
 {
     DECLARE_SCENE_OBJECT(StaticModel);
 private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+
     float _scaleInLightmap;
     float _boundsScale;
     DrawPass _drawModes = DrawPass::Default;
@@ -169,9 +172,15 @@ private:
     void OnAssetUnloaded(Asset* asset, void* caller) override;
 
 public:
+    /// <summary>Runtime transform identity used by the render pipeline.</summary>
+    API_PROPERTY(Attributes="HideInEditor") RenderTransformID GetRenderTransformID() const { return _pipelineRegistration.GetTransformID(); }
+    void Initialize() override;
+    void OnDeleteObject() override;
     // [ModelInstanceActor]
     bool HasContentLoaded() const override;
     void Draw(RenderContextBatch& renderContextBatch) override;
+    /// <summary>Submits this model with a pipeline-provided world transform, retaining deformation, material slots and baked data.</summary>
+    void DrawForPipeline(RenderContext& context, const Matrix& world, const Matrix* previousWorld);
     bool IntersectsItself(const Ray& ray, Real& distance, Vector3& normal) override;
     void Serialize(SerializeStream& stream, const void* otherObj) override;
     void Deserialize(DeserializeStream& stream, ISerializeModifier* modifier) override;
@@ -192,12 +201,4 @@ protected:
     void OnEnable() override;
     void OnDisable() override;
     void WaitForModelLoad() override;
-
-    // Inherited via IVisualData
-    uint64 GetIVD_RenderTypeId() override;
-    void* GetIVD_Bounds() override;
-    void* GetIVD_WorldTransform() override;
-    void* GetIVD_BoundsSphere() override;
-    // part of v2 renderer
-    void Collect(RenderCollectionContext& context) override;
 };

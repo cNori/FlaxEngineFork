@@ -27,13 +27,13 @@ GPUTasksContext::~GPUTasksContext()
 {
     ASSERT(IsInMainThread());
 
-    // Cancel jobs to sync
+    // Detach every pending task, including uploads whose latency has not elapsed.
     auto tasks = _tasksSyncing;
     _tasksSyncing.Clear();
     for (int32 i = 0; i < tasks.Count(); i++)
     {
         auto task = tasks[i];
-        if (task->GetSyncPoint() <= _currentSyncPoint && task->GetState() != TaskState::Finished)
+        if (task->_context == this)
         {
             if (!Engine::IsRequestingExit)
                 LOG(Warning, "'{0}' has been canceled before a sync", task->ToString());

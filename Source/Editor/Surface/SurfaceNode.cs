@@ -187,6 +187,11 @@ namespace FlaxEditor.Surface
         /// <param name="height">The height.</param>
         public virtual void Resize(float width, float height)
         {
+            if (Archetype.ContentLayout != null && !NodeContentLayout.IsApplying(this))
+            {
+                Archetype.ContentLayout.Arrange(this);
+                return;
+            }
             if (Surface == null)
                 return;
 
@@ -216,6 +221,11 @@ namespace FlaxEditor.Surface
         /// </summary>
         public virtual void ResizeAuto()
         {
+            if (Archetype.ContentLayout != null)
+            {
+                Archetype.ContentLayout.Arrange(this);
+                return;
+            }
             if (Surface == null)
                 return;
             var width = 0.0f;
@@ -1075,6 +1085,7 @@ namespace FlaxEditor.Surface
         {
             ValuesChanged?.Invoke();
             Surface?.OnNodeValuesEdited(this);
+            Archetype.ContentLayout?.Arrange(this);
         }
 
         /// <summary>

@@ -191,6 +191,8 @@ private:
 
 protected:
     // [ParticleEmitterBase]
+    bool init(AssetInitData& initData) override;
+    void InitAsVirtual() override;
     LoadResult load() override;
     void unload(bool isReloading) override;
     AssetChunksFlag getChunksToPreload() const override;

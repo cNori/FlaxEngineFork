@@ -33,7 +33,6 @@ private:
     int32 _maxUASlots;
     bool _flushOnDispatch;
     bool _depthBounds;
-    bool _reverseDepthComparison = false;
 
     // Output Merger
     bool _omDirtyFlag;
@@ -109,8 +108,6 @@ public:
 
 private:
 
-    void BindDepthStencilState();
-
     void flushSRVs();
     void flushUAVs();
     void flushCBs();
@@ -121,9 +118,6 @@ private:
     void SetDepthBounds(bool enable, float minDepth, float maxDepth);
 
 public:
-
-    // Uses the opposite depth ordering while drawing to a reversed depth target.
-    void SetReverseDepthComparison(bool reverse);
 
     // [GPUContext]
     void FrameBegin() override;
@@ -165,6 +159,12 @@ public:
     void DrawIndexedInstancedIndirect(GPUBuffer* bufferForArgs, uint32 offsetForArgs) override;
     uint64 BeginQuery(GPUQueryType type) override;
     void EndQuery(uint64 queryID) override;
+    bool SetDrawPredicate(uint64 queryID) override;
+    uint64 GetDrawPredicate() const override { return _drawPredicateID; }
+private:
+    ID3D11Predicate* _drawPredicate = nullptr;
+    uint64 _drawPredicateID = 0;
+public:
     void SetViewport(const Viewport& viewport) override;
     void SetScissor(const Rectangle& scissorRect) override;
     void SetDepthBounds(float minDepth, float maxDepth) override;

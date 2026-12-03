@@ -433,6 +433,9 @@ public:
     /// <returns>True if got valid query result, otherwise false. If called with wait enabled then device failed to readback the query data.</returns>
     virtual bool GetQueryResult(uint64 queryID, uint64& result, bool wait = false) = 0;
 
+    /// <summary>Returns a query to its pool after all consuming commands have been submitted, without reading its result.</summary>
+    virtual void DiscardQuery(uint64 queryID) {}
+
 public:
     void AddResource(GPUResource* resource);
     void RemoveResource(GPUResource* resource);

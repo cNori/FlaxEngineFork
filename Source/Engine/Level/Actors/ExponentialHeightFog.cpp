@@ -1,6 +1,9 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "ExponentialHeightFog.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "DirectionalLight.h"
 #include "Engine/Core/Math/Color.h"
 #include "Engine/Content/Content.h"
@@ -90,6 +93,8 @@ void ExponentialHeightFog::Serialize(SerializeStream& stream, const void* otherO
     SERIALIZE(VolumetricFogAlbedo);
     SERIALIZE(VolumetricFogEmissive);
     SERIALIZE(VolumetricFogExtinctionScale);
+    SERIALIZE(VolumetricFogScatteringIntensity);
+    SERIALIZE(VolumetricFogScatteringDistance);
     SERIALIZE(VolumetricFogDistance);
 }
 
@@ -115,6 +120,8 @@ void ExponentialHeightFog::Deserialize(DeserializeStream& stream, ISerializeModi
     DESERIALIZE(VolumetricFogAlbedo);
     DESERIALIZE(VolumetricFogEmissive);
     DESERIALIZE(VolumetricFogExtinctionScale);
+    DESERIALIZE(VolumetricFogScatteringIntensity);
+    DESERIALIZE(VolumetricFogScatteringDistance);
     DESERIALIZE(VolumetricFogDistance);
 }
 
@@ -139,6 +146,8 @@ void ExponentialHeightFog::GetVolumetricFogOptions(const RenderView& view, Volum
     result.Albedo = VolumetricFogAlbedo * FogInscatteringColor;
     result.Emissive = VolumetricFogEmissive * (1.0f / 100.0f);
     result.ExtinctionScale = VolumetricFogExtinctionScale;
+    result.ScatteringIntensity = Math::Saturate(VolumetricFogScatteringIntensity);
+    result.ScatteringDistance = Math::Clamp(VolumetricFogScatteringDistance, 1.0f, 10000.0f);
     result.Distance = VolumetricFogDistance;
     result.FogParameters = Float4(density, height, heightFalloff, 0.0f);
 }
@@ -146,7 +155,7 @@ void ExponentialHeightFog::GetVolumetricFogOptions(const RenderView& view, Volum
 void ExponentialHeightFog::GetExponentialHeightFogData(const RenderView& view, ShaderExponentialHeightFogData& result) const
 {
     const float height = (float)(GetPosition().Y - view.Origin.Y);
-    const float density = FogDensity / 1000.0f;
+    const float density = Math::Max(FogDensity, 0.0f) / 1000.0f * (VolumetricFogEnable ? Math::Max(VolumetricFogExtinctionScale, 0.0f) : 1.0f);
     const float heightFalloff = FogHeightFalloff / 1000.0f;
     const float viewHeight = view.Position.Y;
     const bool useDirectionalLightInscattering = DirectionalInscatteringLight != nullptr;
@@ -158,6 +167,8 @@ void ExponentialHeightFog::GetExponentialHeightFogData(const RenderView& view, S
     result.FogHeightFalloff = heightFalloff;
     result.FogAtViewPosition = density * Math::Pow(2.0f, Math::Clamp(-heightFalloff * (viewHeight - height), -125.f, 126.f));
     result.StartDistance = StartDistance;
+    result.ScatteringAlbedoIntensity = Float4((VolumetricFogAlbedo * FogInscatteringColor).ToFloat3(), Math::Saturate(VolumetricFogScatteringIntensity));
+    result.ScatteringSettings = Float4(Math::Clamp(VolumetricFogScatteringDistance, 1.0f, 10000.0f), VolumetricFogScatteringDistribution, 0, 0);
     result.FogMinOpacity = 1.0f - FogMaxOpacity;
     result.FogCutoffDistance = FogCutoffDistance >= 0 ? FogCutoffDistance : view.Far + FogCutoffDistance;
     if (useDirectionalLightInscattering)
@@ -244,3 +255,15 @@ void ExponentialHeightFog::OnTransformChanged()
     _box = BoundingBox(_transform.Translation);
     _sphere = BoundingSphere(_transform.Translation, 0.0f);
 }
+
+void ExponentialHeightFog::RefreshRenderPipelineRegistration(RenderPipeline* pipeline){_pipelineRegistration.Register(pipeline,pipeline?CreateRenderPipelineFogProxy(this):nullptr);}
+void ExponentialHeightFog::Initialize()
+{
+    Actor::Initialize();if(!_pipelineRegistrationBound){_pipelineRegistrationBound=true;Renderer::PipelineChanged.Bind<ExponentialHeightFog,&ExponentialHeightFog::RefreshRenderPipelineRegistration>(this);RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());}
+}
+void ExponentialHeightFog::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<ExponentialHeightFog,&ExponentialHeightFog::RefreshRenderPipelineRegistration>(this);_pipelineRegistrationBound=false;_pipelineRegistration.Reset();Actor::OnDeleteObject();
+}
+
+ExponentialHeightFog::~ExponentialHeightFog(){Renderer::PipelineChanged.Unbind<ExponentialHeightFog,&ExponentialHeightFog::RefreshRenderPipelineRegistration>(this);}

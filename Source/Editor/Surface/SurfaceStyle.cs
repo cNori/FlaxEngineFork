@@ -152,6 +152,12 @@ namespace FlaxEditor.Surface
         public Action<Elements.Box> DrawBox = DefaultDrawBox;
 
         /// <summary>
+        /// Identifies execution sockets for arrow icons and execution-line styling.
+        /// Graphs that use void for data can supply a separate execution type.
+        /// </summary>
+        public Func<ScriptType, bool> IsExecutionType = type => type.IsVoid;
+
+        /// <summary>
         /// Custom box connection drawing callback (null by default).
         /// </summary>
         public Action<Float2, Float2, Color, float> DrawConnection = null;
@@ -184,8 +190,10 @@ namespace FlaxEditor.Surface
             }
             else if (type.IsArray)
                 GetConnectionColor(type.GetElementType(), hint, out color);
-            else if (type.Type == typeof(void))
+            else if (IsExecutionType(type))
                 color = Colors.Impulse;
+            else if (type.IsVoid)
+                color = Colors.Structures;
             else if (type.Type == typeof(bool))
                 color = Colors.Bool;
             else if (type.Type == typeof(byte) || type.Type == typeof(sbyte) || type.Type == typeof(char) || type.Type == typeof(short) || type.Type == typeof(ushort) || type.Type == typeof(int) || type.Type == typeof(uint) || type.Type == typeof(long) || type.Type == typeof(ulong))
@@ -240,7 +248,7 @@ namespace FlaxEditor.Surface
             Color color = box.CurrentTypeColor * alpha;
             var style = box.Surface.Style;
             SpriteHandle icon;
-            if (isVoidType)
+            if (style.IsExecutionType(box.CurrentType))
                 icon = hasConnections ? style.Icons.ArrowClose : style.Icons.ArrowOpen;
             else
                 icon = hasConnections ? style.Icons.BoxClose : style.Icons.BoxOpen;

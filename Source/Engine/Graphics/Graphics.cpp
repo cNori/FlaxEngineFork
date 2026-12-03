@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Graphics.h"
+#include "Engine/Renderer/RendererV2/Volumes/VolumeProfile.h"
 #include "GPUDevice.h"
 #include "PixelFormatExtensions.h"
 #include "Async/GPUTasksManager.h"
@@ -19,6 +20,8 @@ Quality Graphics::AAQuality = Quality::Medium;
 Quality Graphics::SSRQuality = Quality::Medium;
 Quality Graphics::SSAOQuality = Quality::Medium;
 Quality Graphics::VolumetricFogQuality = Quality::High;
+Quality Graphics::ParticleVolumeQuality = Quality::Medium;
+int32 Graphics::VolumetricRayMarchSamples = 64;
 Quality Graphics::ShadowsQuality = Quality::Medium;
 Quality Graphics::ShadowMapsQuality = Quality::Medium;
 float Graphics::ShadowUpdateRate = 1.0f;
@@ -29,6 +32,10 @@ float Graphics::GIProbesSpacing = 100;
 bool Graphics::GICascadesBlending = false;
 int32 Graphics::GlobalSurfaceAtlasResolution = 2048;
 PostProcessSettings Graphics::PostProcessSettings;
+JsonAssetReference<VolumeProfile> Graphics::DefaultVolumeProfile;
+GlobalIlluminationSettings Graphics::GlobalIllumination;
+AntialiasingMode Graphics::AntiAliasing = AntialiasingMode::TemporalAntialiasing;
+ReflectionsMode Graphics::Reflections = ReflectionsMode::EnvironmentProbes;
 bool Graphics::GammaColorSpace = true;
 bool Graphics::SpreadWorkload = true;
 #if !BUILD_RELEASE || USE_EDITOR
@@ -73,6 +80,8 @@ void GraphicsSettings::Apply()
     Graphics::SSRQuality = SSRQuality;
     Graphics::SSAOQuality = SSAOQuality;
     Graphics::VolumetricFogQuality = VolumetricFogQuality;
+    Graphics::ParticleVolumeQuality = ParticleVolumeQuality;
+    Graphics::VolumetricRayMarchSamples = Math::Clamp(VolumetricRayMarchSamples, 1, 1024);
     Graphics::ShadowsQuality = ShadowsQuality;
     Graphics::ShadowMapsQuality = ShadowMapsQuality;
     Graphics::AllowCSMBlending = AllowCSMBlending;
@@ -81,12 +90,38 @@ void GraphicsSettings::Apply()
     Graphics::GIProbesSpacing = GIProbesSpacing;
     Graphics::GICascadesBlending = GICascadesBlending;
     Graphics::GlobalSurfaceAtlasResolution = GlobalSurfaceAtlasResolution;
-    Graphics::PostProcessSettings = ::PostProcessSettings();
-    Graphics::PostProcessSettings.BlendWith(PostProcessSettings, 1.0f);
+    Graphics::GlobalIllumination = GlobalIllumination;
+    Graphics::AntiAliasing = AntiAliasing;
+    Graphics::Reflections = Reflections;
+    Graphics::DefaultVolumeProfile = DefaultVolumeProfile.Get();
+    Graphics::PostProcessSettings = Graphics::GetNeutralPostProcessSettings();
+    if (auto* asset = DefaultVolumeProfile.Get())
+        if (!asset->WaitForLoaded())
+            if (auto* profile = DefaultVolumeProfile.GetInstance())
+                profile->BlendSettings(Graphics::PostProcessSettings, 1.0f);
     Graphics::GammaColorSpace = GammaColorSpace;
 #if !USE_EDITOR // OptionsModule handles fallback fonts in Editor
     Font::FallbackFonts = FallbackFonts;
 #endif
+}
+
+::PostProcessSettings Graphics::GetNeutralPostProcessSettings()
+{
+    ::PostProcessSettings settings;
+    settings.AmbientOcclusion.Enabled = false;
+    settings.Bloom.Enabled = false;
+    settings.ToneMapping.Mode = ToneMappingMode::None;
+    settings.EyeAdaptation.Mode = EyeAdaptationMode::None;
+    settings.CameraArtifacts.VignetteIntensity = 0;
+    settings.CameraArtifacts.GrainAmount = 0;
+    settings.LensFlares.Intensity = 0;
+    settings.DepthOfField.Enabled = false;
+    settings.MotionBlur.Enabled = false;
+    settings.ScreenSpaceReflections.Intensity = 0;
+    settings.GlobalIllumination = GlobalIllumination;
+    settings.GlobalIllumination.Reflections = Reflections;
+    settings.AntiAliasing.Mode = AntiAliasing;
+    return settings;
 }
 
 void Graphics::DisposeDevice()

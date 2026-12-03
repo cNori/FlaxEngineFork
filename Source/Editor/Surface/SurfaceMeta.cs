@@ -49,6 +49,9 @@ namespace FlaxEditor.Surface
         /// </summary>
         public const int AttributeMetaTypeID = 13;
 
+        /// <summary>Semantic UTF-8 buffer-record schema retained by compiler and cooker loads.</summary>
+        public const int GPUBufferLayoutMetaTypeID = 14;
+
         /// <summary>
         /// Gets the attributes collection from the data.
         /// </summary>

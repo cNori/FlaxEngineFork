@@ -2,6 +2,7 @@
 
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using FlaxEditor.Content.Settings;
 using FlaxEditor.GUI.ContextMenu;
 using FlaxEditor.GUI.Docking;
@@ -540,6 +541,8 @@ namespace FlaxEditor.Viewport
         : base(task)
         {
             _editor = Editor.Instance;
+            DebugDrawTypes = new ViewportDebugDrawFilter(Task);
+            Task.RenderPipelineSource = RenderPipelineViewSource.EditorWorld;
 #if !PLATFORM_SDL
             _mouseAccelerationScale = 0.1f;
             _useMouseFiltering = false;
@@ -912,84 +915,15 @@ namespace FlaxEditor.Viewport
                     viewLayers.VisibleChanged += WidgetViewLayersShowHide;
                 }
 
-                // View Flags
-                {
-                    var viewFlags = ViewWidgetButtonMenu.AddChildMenu("View Flags").ContextMenu;
-                    viewFlags.AddButton("Copy flags", () => Clipboard.Text = JsonSerializer.Serialize(Task.ViewFlags));
-                    viewFlags.AddButton("Paste flags", () =>
-                    {
-                        try
-                        {
-                            Task.ViewFlags = JsonSerializer.Deserialize<ViewFlags>(Clipboard.Text);
-                        }
-                        catch
-                        {
-                        }
-                    });
-                    viewFlags.AddButton("Reset flags", () => Task.ViewFlags = ViewFlags.DefaultEditor).Icon = icons.Transform_Rotate;
-                    viewFlags.AddSeparator();
-                    viewFlags.AddButton("Enable all", () => Task.ViewFlags = ViewFlags.All).Icon = icons.General_Tick;
-                    viewFlags.AddButton("Disable all", () => Task.ViewFlags = ViewFlags.None).Icon = icons.Generic_Cross;
-                    viewFlags.AddSeparator();
-                    for (int i = 0; i < ViewFlagsValues.Length; i++)
-                    {
-                        var v = ViewFlagsValues[i];
-                        var button = viewFlags.AddButton(v.Name, v.InputBinding.ToString());
-                        button.CloseMenuOnClick = false;
-                        button.Tag = v.Mode;
-                    }
-                    viewFlags.ButtonClicked += button =>
-                    {
-                        if (button.Tag != null)
-                        {
-                            var v = (ViewFlags)button.Tag;
-                            Task.ViewFlags ^= v;
-                            button.Icon = (Task.ViewFlags & v) != 0 ? Style.Current.CheckBoxTick : SpriteHandle.Invalid;
-                        }
-                    };
-                    viewFlags.VisibleChanged += WidgetViewFlagsShowHide;
-                }
-
                 // Debug View
                 {
                     var debugView = ViewWidgetButtonMenu.AddChildMenu("Debug View").ContextMenu;
-                    debugView.AddButton("Copy view", () => Clipboard.Text = JsonSerializer.Serialize(Task.ViewMode));
-                    debugView.AddButton("Paste view", () =>
-                    {
-                        try
-                        {
-                            Task.ViewMode = JsonSerializer.Deserialize<ViewMode>(Clipboard.Text);
-                        }
-                        catch
-                        {
-                        }
-                    });
-                    debugView.AddSeparator();
-                    for (int i = 0; i < ViewModeValues.Length; i++)
-                    {
-                        ref var v = ref ViewModeValues[i];
-                        if (v.Options != null)
-                        {
-                            var childMenu = debugView.AddChildMenu(v.Name).ContextMenu;
-                            childMenu.ButtonClicked += WidgetViewModeShowHideClicked;
-                            childMenu.VisibleChanged += WidgetViewModeShowHide;
-                            for (int j = 0; j < v.Options.Length; j++)
-                            {
-                                ref var vv = ref v.Options[j];
-                                var button = childMenu.AddButton(vv.Name);
-                                button.CloseMenuOnClick = false;
-                                button.Tag = vv.Mode;
-                            }
-                        }
-                        else
-                        {
-                            var button = debugView.AddButton(v.Name, v.InputBinding.ToString());
-                            button.CloseMenuOnClick = false;
-                            button.Tag = v.Mode;
-                        }
-                    }
                     debugView.ButtonClicked += WidgetViewModeShowHideClicked;
-                    debugView.VisibleChanged += WidgetViewModeShowHide;
+                    ViewWidgetButtonMenu.VisibleChanged += control =>
+                    {
+                        if (control.Visible)
+                            RefreshDebugViews(debugView);
+                    };
                 }
 
                 // Clear Debug Draw
@@ -1054,23 +988,23 @@ namespace FlaxEditor.Viewport
             InputActions.Add(options => options.CameraDecreaseMoveSpeed, () => AdjustCameraMoveSpeed(-1));
             InputActions.Add(options => options.ToggleOrthographic, () => OnOrthographicModeToggled(null));
             // Debug views
-            InputActions.Add(options => options.Default, () => Task.ViewMode = ViewMode.Default);
-            InputActions.Add(options => options.Unlit, () => Task.ViewMode = ViewMode.Unlit);
-            InputActions.Add(options => options.NoPostFX, () => Task.ViewMode = ViewMode.NoPostFx);
-            InputActions.Add(options => options.Wireframe, () => Task.ViewMode = ViewMode.Wireframe);
-            InputActions.Add(options => options.LightBuffer, () => Task.ViewMode = ViewMode.LightBuffer);
-            InputActions.Add(options => options.ReflectionsBuffer, () => Task.ViewMode = ViewMode.Reflections);
-            InputActions.Add(options => options.DepthBuffer, () => Task.ViewMode = ViewMode.Depth);
-            InputActions.Add(options => options.MotionVectors, () => Task.ViewMode = ViewMode.MotionVectors);
-            InputActions.Add(options => options.LightmapUVDensity, () => Task.ViewMode = ViewMode.LightmapUVsDensity);
-            InputActions.Add(options => options.VertexColors, () => Task.ViewMode = ViewMode.VertexColors);
-            InputActions.Add(options => options.PhysicsColliders, () => Task.ViewMode = ViewMode.PhysicsColliders);
-            InputActions.Add(options => options.LODPreview, () => Task.ViewMode = ViewMode.LODPreview);
-            InputActions.Add(options => options.MaterialComplexity, () => Task.ViewMode = ViewMode.MaterialComplexity);
-            InputActions.Add(options => options.QuadOverdraw, () => Task.ViewMode = ViewMode.QuadOverdraw);
-            InputActions.Add(options => options.GloablSDF, () => Task.ViewMode = ViewMode.GlobalSDF);
-            InputActions.Add(options => options.GlobalSurfaceAtlas, () => Task.ViewMode = ViewMode.GlobalSurfaceAtlas);
-            InputActions.Add(options => options.GlobalIllumination, () => Task.ViewMode = ViewMode.GlobalIllumination);
+            InputActions.Add(options => options.Default, () => SelectLegacyDebugView(ViewMode.Default));
+            InputActions.Add(options => options.Unlit, () => SelectLegacyDebugView(ViewMode.Unlit));
+            InputActions.Add(options => options.NoPostFX, () => SelectLegacyDebugView(ViewMode.NoPostFx));
+            InputActions.Add(options => options.Wireframe, () => SelectLegacyDebugView(ViewMode.Wireframe));
+            InputActions.Add(options => options.LightBuffer, () => SelectLegacyDebugView(ViewMode.LightBuffer));
+            InputActions.Add(options => options.ReflectionsBuffer, () => SelectLegacyDebugView(ViewMode.Reflections));
+            InputActions.Add(options => options.DepthBuffer, () => SelectLegacyDebugView(ViewMode.Depth));
+            InputActions.Add(options => options.MotionVectors, () => SelectLegacyDebugView(ViewMode.MotionVectors));
+            InputActions.Add(options => options.LightmapUVDensity, () => SelectLegacyDebugView(ViewMode.LightmapUVsDensity));
+            InputActions.Add(options => options.VertexColors, () => SelectLegacyDebugView(ViewMode.VertexColors));
+            InputActions.Add(options => options.PhysicsColliders, () => SelectLegacyDebugView(ViewMode.PhysicsColliders));
+            InputActions.Add(options => options.LODPreview, () => SelectLegacyDebugView(ViewMode.LODPreview));
+            InputActions.Add(options => options.MaterialComplexity, () => SelectLegacyDebugView(ViewMode.MaterialComplexity));
+            InputActions.Add(options => options.QuadOverdraw, () => SelectLegacyDebugView(ViewMode.QuadOverdraw));
+            InputActions.Add(options => options.GloablSDF, () => SelectLegacyDebugView(ViewMode.GlobalSDF));
+            InputActions.Add(options => options.GlobalSurfaceAtlas, () => SelectLegacyDebugView(ViewMode.GlobalSurfaceAtlas));
+            InputActions.Add(options => options.GlobalIllumination, () => SelectLegacyDebugView(ViewMode.GlobalIllumination));
             // View flags
             InputActions.Add(options => options.AntiAliasing, () => Task.ViewFlags ^= ViewFlags.AntiAliasing);
             InputActions.Add(options => options.Shadows, () => Task.ViewFlags ^= ViewFlags.Shadows);
@@ -2003,9 +1937,39 @@ namespace FlaxEditor.Viewport
         }
 
         /// <inheritdoc />
+        private DateTime _reflectionCoverageRefresh;
+        private string _reflectionCoverageText;
+
         public override void Draw()
         {
             base.Draw();
+            if (DateTime.UtcNow >= _reflectionCoverageRefresh)
+            {
+                _reflectionCoverageRefresh = DateTime.UtcNow.AddSeconds(0.25);
+                _reflectionCoverageText = null;
+                var pipeline = Renderer.GetPipeline();
+                if (pipeline != null)
+                {
+                    string compositor = string.IsNullOrEmpty(Task.RenderPipelineCompositor)
+                        ? (Task.RenderPipelineSource == RenderPipelineViewSource.EditorWorld ? pipeline.EditorCompositor : pipeline.GameCompositor)
+                        : Task.RenderPipelineCompositor;
+                    bool show = Convert.ToInt32(pipeline.GetCompositorParameterValue(compositor, "ReflectionMode", Task)) > 0 ||
+                        Convert.ToBoolean(pipeline.GetCompositorParameterValue(compositor, "ShowReflectionMissMask", Task));
+                    if (show)
+                    {
+                        var coverage = pipeline.GetScreenReflectionCoverage(Task);
+                        _reflectionCoverageText = coverage.Y > 0
+                            ? $"SSR fill: {(int)coverage.X:N0} / {(int)coverage.Y:N0} trace pixels ({100.0f * coverage.X / coverage.Y:F1}%)"
+                            : "SSR fill: waiting for GPU counters...";
+                    }
+                }
+            }
+            if (_reflectionCoverageText != null)
+            {
+                var coverageBounds = new Rectangle(8, 64, 465, 24);
+                Render2D.FillRectangle(coverageBounds, new Color(0, 0, 0, 0.65f));
+                Render2D.DrawText(Style.Current.FontSmall, _reflectionCoverageText, coverageBounds, Color.White);
+            }
 
             // Add overlay during debugger breakpoint hang
             if (_editor.Simulation.IsDuringBreakpointHang)
@@ -2034,6 +1998,7 @@ namespace FlaxEditor.Viewport
         public override void OnDestroy()
         {
             _editor.Options.OptionsChanged -= OnEditorOptionsChanged;
+            DebugDrawTypes.Dispose();
 
             base.OnDestroy();
         }
@@ -2130,6 +2095,185 @@ namespace FlaxEditor.Viewport
             new ViewModeOptions(ViewMode.GlobalIllumination, "Global Illumination", Editor.Instance.Options.Options.Input.GlobalIllumination),
         };
 
+        private void SelectLegacyDebugView(ViewMode mode)
+        {
+            if (Renderer.GetPipeline() != null)
+            {
+                if (mode != ViewMode.Default)
+                    return;
+                Task.RenderPipelineCompositor = string.Empty;
+            }
+            Task.ViewMode = mode;
+        }
+
+        /// <summary>Visibility of actor and script debug callback types for this viewport.</summary>
+        public ViewportDebugDrawFilter DebugDrawTypes { get; }
+
+        private void RefreshDebugViews(ContextMenu menu)
+        {
+            menu.DisposeAllItems();
+            var pipeline = Renderer.GetPipeline();
+            if (pipeline == null)
+            {
+                BuildLegacyDebugViews(menu);
+                DebugDrawTypes.BuildMenu(menu.AddChildMenu("Debug drawing").ContextMenu);
+                return;
+            }
+            string automatic=Task.RenderPipelineSource==RenderPipelineViewSource.EditorWorld ? pipeline.EditorCompositor : pipeline.GameCompositor;
+            var names = pipeline.GetCompositorsNames();
+            string selected = Task.RenderPipelineCompositor;
+            string parameterCompositor=string.IsNullOrEmpty(selected) || !names.Contains(selected) ? automatic : selected;
+            var parameters=pipeline.GetCompositorParameters(parameterCompositor);
+            BuildCompositorParameters(menu,pipeline,parameterCompositor,parameters);
+        }
+
+        private sealed class ParameterNumberItem : FlaxEditor.GUI.ContextMenu.ContextMenuItem
+        {
+            public ParameterNumberItem(FlaxEditor.GUI.ContextMenu.ContextMenu menu,string label,float value,
+                RenderPipelineCompositorParameter parameter,Action<object> changed) : base(menu,340,28)
+            {
+                Parent=menu.ItemsContainer;
+                new Label(8,3,170,22) { Parent=this,Text=label,TooltipText=parameter.Tooltip };
+                if (parameter.Type==RenderPipelineParameterType.Integer)
+                {
+                    var box=new FlaxEditor.GUI.Input.IntValueBox((int)value,185,3,145,
+                        parameter.Maximum>parameter.Minimum?(int)parameter.Minimum:int.MinValue,
+                        parameter.Maximum>parameter.Minimum?(int)parameter.Maximum:int.MaxValue) { Parent=this };
+                    box.ValueChanged+=()=>changed(box.Value);
+                }
+                else
+                {
+                    var box=new FlaxEditor.GUI.Input.FloatValueBox(value,185,3,145,
+                        parameter.Maximum>parameter.Minimum?parameter.Minimum:float.MinValue,
+                        parameter.Maximum>parameter.Minimum?parameter.Maximum:float.MaxValue,parameter.Step) { Parent=this };
+                    box.ValueChanged+=()=>changed(box.Value);
+                }
+            }
+        }
+
+        private void BuildCompositorParameters(ContextMenu menu,RenderPipeline pipeline,string compositor,RenderPipelineCompositorParameter[] parameters)
+        {
+            menu.AddButton("Reset to defaults", () =>
+            {
+                pipeline.ResetCompositorParameters(Task, compositor);
+                DebugDrawTypes.Reset();
+            });
+            var groups = new Dictionary<string, ContextMenu>();
+            var definitions = pipeline.GetCompositorParameterGroups(compositor);
+            ContextMenu GetGroup(string path)
+            {
+                if (string.IsNullOrEmpty(path)) return menu;
+                if (groups.TryGetValue(path, out var existing)) return existing;
+                int separator = path.LastIndexOf('/');
+                var parent = separator < 0 ? menu : GetGroup(path.Substring(0, separator));
+                string name = separator < 0 ? path : path.Substring(separator + 1);
+                foreach (var definition in definitions)
+                    if (definition.Name == path && !string.IsNullOrEmpty(definition.DisplayName))
+                    {
+                        name = definition.DisplayName;
+                        break;
+                    }
+                return groups[path] = parent.GetChildMenu(name)?.ContextMenu ?? parent.AddChildMenu(name).ContextMenu;
+            }
+            foreach (var definition in definitions) GetGroup(definition.Name);
+            // Slash-separated group paths can place controls beside an enum choice,
+            // for example View/Display/Depth, without hard-coding effect names.
+            foreach (var parameter in parameters) GetGroup(parameter.Group);
+            if (!groups.TryGetValue("Debug", out var debugMenu))
+                groups["Debug"] = debugMenu = menu.AddChildMenu("Debug drawing").ContextMenu;
+            DebugDrawTypes.BuildMenu(debugMenu);
+            if (parameters.Length == 0)
+                menu.AddButton("No compositor parameters").Enabled = false;
+            foreach (var parameter in parameters)
+            {
+                var target = GetGroup(parameter.Group);
+                string label=string.IsNullOrEmpty(parameter.DisplayName)?parameter.Name:parameter.DisplayName;
+                object value=pipeline.GetCompositorParameterValue(compositor,parameter.Name,Task);
+                if (parameter.Type==RenderPipelineParameterType.Boolean)
+                {
+                    var button=target.AddButton(label);
+                    button.Icon=Convert.ToBoolean(value)?Style.Current.CheckBoxTick:SpriteHandle.Invalid;
+                    button.TooltipText=parameter.Tooltip; button.CloseMenuOnClick=false;
+                    button.Clicked+=()=> {
+                        bool next=!Convert.ToBoolean(pipeline.GetCompositorParameterValue(compositor,parameter.Name,Task));
+                        if (pipeline.SetCompositorParameter(Task,compositor,parameter.Name,next)) button.Icon=next?Style.Current.CheckBoxTick:SpriteHandle.Invalid;
+                    };
+                }
+                else if (parameter.Type==RenderPipelineParameterType.Enum)
+                {
+                    var choices = parameter.InlineOptions ? target : target.GetChildMenu(label)?.ContextMenu ?? target.AddChildMenu(label).ContextMenu;
+                    int selected = Convert.ToInt32(value);
+                    var indicators = new List<ContextMenuButton>();
+                    for (int i = 0; i < (parameter.Options?.Length ?? 0); i++)
+                    {
+                        int option = i;
+                        string optionName = parameter.Options[i];
+                        var optionMenu = parameter.InlineOptions && i < 64 && (unchecked((ulong)parameter.GroupedOptionsMask) & (1UL << i)) == 0
+                            ? menu : choices;
+                        var nested = optionMenu.GetChildMenu(optionName);
+                        var button = nested == null ? optionMenu.AddButton(optionName) : nested.ContextMenu.AddButton("Show " + optionName);
+                        button.Icon = i == selected ? Style.Current.CheckBoxTick : SpriteHandle.Invalid;
+                        indicators.Add(button);
+                        if (nested != null)
+                        {
+                            nested.Icon = button.Icon;
+                            indicators.Add(nested);
+                            button.IndexInParent = 0;
+                        }
+                        (nested ?? button).IndexInParent = i;
+                        button.Clicked += () =>
+                        {
+                            if (!pipeline.SetCompositorParameter(Task, compositor, parameter.Name, option)) return;
+                            foreach (var indicator in indicators) indicator.Icon = SpriteHandle.Invalid;
+                            button.Icon = Style.Current.CheckBoxTick;
+                            if (nested != null) nested.Icon = Style.Current.CheckBoxTick;
+                        };
+                    }
+                }
+                else new ParameterNumberItem(target,label,Convert.ToSingle(value),parameter,next=>pipeline.SetCompositorParameter(Task,compositor,parameter.Name,next));
+            }
+        }
+
+        private void BuildLegacyDebugViews(ContextMenu debugView)
+        {
+            debugView.AddButton("Copy view", () => Clipboard.Text = JsonSerializer.Serialize(Task.ViewMode));
+            debugView.AddButton("Paste view", () =>
+            {
+                try
+                {
+                    Task.ViewMode = JsonSerializer.Deserialize<ViewMode>(Clipboard.Text);
+                }
+                catch
+                {
+                }
+            });
+            debugView.AddSeparator();
+            for (int i = 0; i < ViewModeValues.Length; i++)
+            {
+                ref var v = ref ViewModeValues[i];
+                if (v.Options != null)
+                {
+                    var childMenu = debugView.AddChildMenu(v.Name).ContextMenu;
+                    childMenu.ButtonClicked += WidgetViewModeShowHideClicked;
+                    childMenu.VisibleChanged += WidgetViewModeShowHide;
+                    for (int j = 0; j < v.Options.Length; j++)
+                    {
+                        ref var vv = ref v.Options[j];
+                        var button = childMenu.AddButton(vv.Name);
+                        button.CloseMenuOnClick = false;
+                        button.Tag = vv.Mode;
+                    }
+                }
+                else
+                {
+                    var button = debugView.AddButton(v.Name, v.InputBinding.ToString());
+                    button.CloseMenuOnClick = false;
+                    button.Tag = v.Mode;
+                }
+            }
+            WidgetViewModeShowHide(debugView);
+        }
+
         private void WidgetViewModeShowHideClicked(ContextMenuButton button)
         {
             if (button.Tag is ViewMode v)
@@ -2153,68 +2297,6 @@ namespace FlaxEditor.Viewport
             {
                 if (e is ContextMenuButton b && b.Tag is ViewMode v)
                     b.Icon = Task.ViewMode == v ? Style.Current.CheckBoxTick : SpriteHandle.Invalid;
-            }
-        }
-
-        private struct ViewFlagOptions
-        {
-            public readonly ViewFlags Mode;
-            public readonly string Name;
-            public readonly InputBinding InputBinding;
-
-            public ViewFlagOptions(ViewFlags mode, string name, InputBinding inputBinding)
-            {
-                Mode = mode;
-                Name = name;
-                InputBinding = inputBinding;
-            }
-        }
-
-        private static readonly ViewFlagOptions[] ViewFlagsValues =
-        {
-            new ViewFlagOptions(ViewFlags.AntiAliasing, "Anti Aliasing", Editor.Instance.Options.Options.Input.AntiAliasing),
-            new ViewFlagOptions(ViewFlags.Shadows, "Shadows", Editor.Instance.Options.Options.Input.Shadows),
-            new ViewFlagOptions(ViewFlags.EditorSprites, "Editor Sprites", Editor.Instance.Options.Options.Input.EditorSprites),
-            new ViewFlagOptions(ViewFlags.Reflections, "Reflections", Editor.Instance.Options.Options.Input.Reflections),
-            new ViewFlagOptions(ViewFlags.SSR, "Screen Space Reflections", Editor.Instance.Options.Options.Input.ScreenSpaceReflections),
-            new ViewFlagOptions(ViewFlags.AO, "Ambient Occlusion", Editor.Instance.Options.Options.Input.AmbientOcclusion),
-            new ViewFlagOptions(ViewFlags.GI, "Global Illumination", Editor.Instance.Options.Options.Input.GlobalIlluminationViewFlag),
-            new ViewFlagOptions(ViewFlags.DirectionalLights, "Directional Lights", Editor.Instance.Options.Options.Input.DirectionalLights),
-            new ViewFlagOptions(ViewFlags.PointLights, "Point Lights", Editor.Instance.Options.Options.Input.PointLights),
-            new ViewFlagOptions(ViewFlags.SpotLights, "Spot Lights", Editor.Instance.Options.Options.Input.SpotLights),
-            new ViewFlagOptions(ViewFlags.SkyLights, "Sky Lights", Editor.Instance.Options.Options.Input.SkyLights),
-            new ViewFlagOptions(ViewFlags.Sky, "Sky", Editor.Instance.Options.Options.Input.Sky),
-            new ViewFlagOptions(ViewFlags.Fog, "Fog", Editor.Instance.Options.Options.Input.Fog),
-            new ViewFlagOptions(ViewFlags.SpecularLight, "Specular Light", Editor.Instance.Options.Options.Input.SpecularLight),
-            new ViewFlagOptions(ViewFlags.Decals, "Decals", Editor.Instance.Options.Options.Input.Decals),
-            new ViewFlagOptions(ViewFlags.Particles, "Particles", Editor.Instance.Options.Options.Input.Particles),
-            new ViewFlagOptions(ViewFlags.CustomPostProcess, "Custom Post Process", Editor.Instance.Options.Options.Input.CustomPostProcess),
-            new ViewFlagOptions(ViewFlags.Bloom, "Bloom", Editor.Instance.Options.Options.Input.Bloom),
-            new ViewFlagOptions(ViewFlags.ToneMapping, "Tone Mapping", Editor.Instance.Options.Options.Input.ToneMapping),
-            new ViewFlagOptions(ViewFlags.EyeAdaptation, "Eye Adaptation", Editor.Instance.Options.Options.Input.EyeAdaptation),
-            new ViewFlagOptions(ViewFlags.CameraArtifacts, "Camera Artifacts", Editor.Instance.Options.Options.Input.CameraArtifacts),
-            new ViewFlagOptions(ViewFlags.LensFlares, "Lens Flares", Editor.Instance.Options.Options.Input.LensFlares),
-            new ViewFlagOptions(ViewFlags.DepthOfField, "Depth of Field", Editor.Instance.Options.Options.Input.DepthOfField),
-            new ViewFlagOptions(ViewFlags.MotionBlur, "Motion Blur", Editor.Instance.Options.Options.Input.MotionBlur),
-            new ViewFlagOptions(ViewFlags.ContactShadows, "Contact Shadows", Editor.Instance.Options.Options.Input.ContactShadows),
-            new ViewFlagOptions(ViewFlags.PhysicsDebug, "Physics Debug", Editor.Instance.Options.Options.Input.PhysicsDebug),
-            new ViewFlagOptions(ViewFlags.LightsDebug, "Lights Debug", Editor.Instance.Options.Options.Input.LightsDebug),
-            new ViewFlagOptions(ViewFlags.DebugDraw, "Debug Draw", Editor.Instance.Options.Options.Input.DebugDraw),
-        };
-
-        private void WidgetViewFlagsShowHide(Control cm)
-        {
-            if (cm.Visible == false)
-                return;
-            var ccm = (ContextMenu)cm;
-            var flags = Task.View.Flags;
-            foreach (var e in ccm.Items)
-            {
-                if (e is ContextMenuButton b && b.Tag != null)
-                {
-                    var v = (ViewFlags)b.Tag;
-                    b.Icon = (flags & v) != 0 ? Style.Current.CheckBoxTick : SpriteHandle.Invalid;
-                }
             }
         }
 

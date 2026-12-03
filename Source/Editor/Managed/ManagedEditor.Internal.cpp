@@ -47,6 +47,7 @@
 #include "FlaxEngine.Gen.h"
 #include "Engine/Level/Actors/AnimatedModel.h"
 #include "Engine/Serialization/JsonTools.h"
+#include <Engine/Renderer/Renderer.h>
 
 Guid ManagedEditor::ObjectID(0x91970b4e, 0x99634f61, 0x84723632, 0x54c776af);
 
@@ -251,6 +252,20 @@ DEFINE_INTERNAL_CALL(void) EditorInternal_CopyCache(Guid* dstId, Guid* srcId)
 
 DEFINE_INTERNAL_CALL(void) EditorInternal_BakeLightmaps(bool cancel)
 {
+    //hijack light map beak
+    if (auto* pipeline = Renderer::GetLightmapBakerPipeline())
+    {
+        if (cancel)
+        {
+            pipeline->Abort();
+        }
+        else
+        {
+            pipeline->Execute();
+        }
+        return;
+    }
+
     auto builder = ShadowsOfMordor::Builder::Instance();
     if (cancel)
         builder->CancelBuild();

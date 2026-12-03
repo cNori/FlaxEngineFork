@@ -563,6 +563,9 @@ namespace FlaxEditor.Windows
         /// </summary>
         public VertexPaintingTab VertexPaint;
 
+        /// <summary>The object RGBA texture mask painting mode.</summary>
+        public TexturePaintingTab TexturePaint;
+
         /// <summary>
         /// The foliage editing tab.
         /// </summary>
@@ -601,6 +604,7 @@ namespace FlaxEditor.Windows
             var icons = Editor.Icons;
             TabsControl.AddTab(Spawn = new SpawnTab(icons.Generic_Toolbox, Editor));
             TabsControl.AddTab(VertexPaint = new VertexPaintingTab(icons.Generic_Brush, Editor));
+            TabsControl.AddTab(TexturePaint = new TexturePaintingTab(icons.Generic_Brush, Editor));
             TabsControl.AddTab(Foliage = new FoliageTab(icons.Generic_Grass_Instancing, Editor));
             TabsControl.AddTab(Carve = new CarveTab(icons.Terrain_TerrainActor, Editor));
 

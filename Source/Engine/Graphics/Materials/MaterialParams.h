@@ -138,6 +138,9 @@ API_ENUM() enum class MaterialParameterType : byte
     /// The GPU buffer (created from code), read-only.
     /// </summary>
     GPUBuffer = 21,
+
+    /// <summary>Raw GPU shader-resource buffer used by explicit buffer-layout field reads.</summary>
+    GPUBufferRaw = 22,
 };
 
 /// <summary>

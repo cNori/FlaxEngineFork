@@ -8,15 +8,93 @@
 
 void MaterialGenerator::ProcessGroupMaterial(Box* box, Node* node, Value& value)
 {
+    if (node->TypeID >= 2200 && node->TypeID < 2300)
+    {
+        ProcessBlenderUtilities(box, node, value);
+        return;
+    }
+    if ((node->TypeID >= 2000 && node->TypeID <= 2020) || (node->TypeID >= 2100 && node->TypeID <= 2110))
+    {
+        ProcessBlenderInput(box, node, value);
+        return;
+    }
+    if (node->TypeID >= 2000 && node->TypeID < 2100)
+    {
+        ProcessBlenderUtility(box, node, value);
+        return;
+    }
+    if (node->TypeID >= 2400 && node->TypeID <= 2431) { ProcessBlenderExtended(box, node, value); return; }
     switch (node->TypeID)
     {
+    case 1090:
+        ProcessExternalScript(box, node, value);
+        break;
     // Material
     case 1:
         value = tryGetValue(box, Value::Zero);
         break;
+    // Surface BSDF and material output use Flax's existing Material structure.
+    case 54: // Legacy surface, retaining the saved model.
+    case 60: // Principled surface, fixed lit model.
+        ProcessSurfaceShader(box, node, value);
+        break;
+    case 57: // Vector Displacement, optionally driven by statements.
+    {
+        // Export the displacement result outside the optional statement scope.
+        value = writeLocal(Value::InitForZero(ValueType::Float3), node);
+        {
+        ExecutionScope execution(*this, node);
+        const auto vector = tryGetValue(node->GetBox(0), 0, Value::InitForZero(ValueType::Float3)).AsFloat3();
+        const auto scale = tryGetValue(node->GetBox(1), 1, Value::One).AsFloat();
+        _writer.Write(TEXT("\t{0} = {1} * {2};\n"), value.Value, vector.Value, scale.Value);
+        }
+        _shaderResults.Remove(box); _shaderResults.Add(box, value);
+        break;
+    }
+    case 58: // Shader Properties: read one field of an already evaluated shader result.
+    {
+        const auto shader = tryGetValue(node->GetBox(0), Value::InitForZero(ValueType::Void));
+        if (shader.Type != ValueType::Void || box->ID < 1 || box->ID >= (int32)MaterialGraphBoxes::MAX)
+        {
+            OnError(node, box, TEXT("Expected a shader result."));
+            value = Value::Zero;
+            break;
+        }
+        const auto& field = MaterialGraphBoxesMappings[box->ID];
+        value = field.TreeType == _treeType ? Value(field.DefaultValue.Type, shader.Value + TEXT(".") + field.SubName) : field.DefaultValue;
+        break;
+    }
+    case 61: // Emission.
+    case 62: // Clear transparency.
+    case 64: // Volume parameters.
+    case 65: // Reusable GUI/3D unlit color and alpha.
+        ProcessSimpleShader(box, node, value);
+        break;
+    case 59:
+    case 63: // Add Shader.
+        ProcessMixShader(box, node, value);
+        break;
+    case 66: // Inward distance from the mesh volume's own boundary.
+    {
+        if (!_volumeOutput || _treeType != MaterialTreeType::PixelShader || GetRootLayer()->Domain != MaterialDomain::Surface)
+        {
+            OnError(node, box, TEXT("Volume Boundary is available only in a Material Output Volume graph."));
+            value = Value::Zero;
+            break;
+        }
+        _includes.Add(TEXT("./Flax/Math/VolumeBoundary.hlsl"));
+        if (box->ID == 1)
+            value = writeLocal(VariantType::Float, TEXT("max(-input.VolumeSignedDistance, 0.0f)"), node);
+        else
+        {
+            const auto depth = tryGetValue(node->GetBox(0), 0, Value(10.0f)).AsFloat();
+            value = writeLocal(VariantType::Float, String::Format(TEXT("VolumeBoundaryFade(input.VolumeSignedDistance, {0})"), depth.Value), node);
+        }
+        break;
+    }
     // World Position
     case 2:
-        value = Value(VariantType::Float3, TEXT("input.WorldPosition.xyz"));
+        value = Value(VariantType::Float3, _volumeOutput && EnumHasAnyFlags(GetRootLayer()->FeaturesFlags,MaterialFeaturesFlags::WorldOutput) ? TEXT("input.WorldPosition.xyz-GetObjectPosition(input)") : TEXT("input.WorldPosition.xyz"));
         break;
     // View
     case 3:
@@ -89,75 +167,8 @@ void MaterialGenerator::ProcessGroupMaterial(Box* box, Node* node, Value& value)
     }
     // Custom code
     case 8:
-    {
-        // Skip if has no code
-        if (((StringView)node->Values[0]).IsEmpty())
-        {
-            value = Value::Zero;
-            break;
-        }
-
-        const int32 InputsMax = 8;
-        const int32 OutputsMax = 4;
-        const int32 Input0BoxID = 0;
-        const int32 Output0BoxID = 8;
-
-        // Create output variables
-        Value values[OutputsMax];
-        for (int32 i = 0; i < OutputsMax; i++)
-        {
-            const auto outputBox = node->TryGetBox(Output0BoxID + i);
-            if (outputBox && outputBox->HasConnection())
-            {
-                values[i] = writeLocal(VariantType::Float4, node);
-            }
-        }
-
-        // Process custom code (inject inputs and outputs)
-        String code;
-        code = (StringView)node->Values[0];
-        for (int32 i = 0; i < InputsMax; i++)
-        {
-            auto inputName = TEXT("Input") + StringUtils::ToString(i);
-            const auto inputBox = node->TryGetBox(Input0BoxID + i);
-            if (inputBox && inputBox->HasConnection())
-            {
-                auto inputValue = tryGetValue(inputBox, Value::Zero);
-                if (inputValue.Type != VariantType::Float4)
-                    inputValue = inputValue.Cast(VariantType::Float4);
-                code.Replace(*inputName, *inputValue.Value, StringSearchCase::CaseSensitive);
-            }
-        }
-        for (int32 i = 0; i < OutputsMax; i++)
-        {
-            auto outputName = TEXT("Output") + StringUtils::ToString(i);
-            const auto outputBox = node->TryGetBox(Output0BoxID + i);
-            if (outputBox && outputBox->HasConnection())
-            {
-                code.Replace(*outputName, *values[i].Value, StringSearchCase::CaseSensitive);
-            }
-        }
-
-        // Write code
-        _writer.Write(TEXT("{\n"));
-        _writer.Write(code);
-        if (!code.EndsWith(TEXT("\n")) && !code.EndsWith(TEXT(" ")))
-            _writer.Write(TEXT("\n"));
-        _writer.Write(TEXT("}\n"));
-
-        // Link output values to boxes
-        for (int32 i = 0; i < OutputsMax; i++)
-        {
-            const auto outputBox = node->TryGetBox(Output0BoxID + i);
-            if (outputBox && outputBox->HasConnection())
-            {
-                outputBox->Cache = values[i];
-            }
-        }
-
-        value = box->Cache;
+        ProcessCustomCode(box, node, value);
         break;
-    }
     // Object Position
     case 9:
         value = Value(VariantType::Float3, TEXT("GetObjectPosition(input)"));

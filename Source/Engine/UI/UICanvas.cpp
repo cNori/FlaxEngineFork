@@ -149,6 +149,13 @@ void UICanvas::OnEndPlay()
     Actor::OnEndPlay();
 }
 
+void UICanvas::OnDeleteObject()
+{
+    // Editor deletion also owns the canvas drawing provider; it must not depend on BeginPlay.
+    UICANVAS_INVOKE(EndPlay);
+    Actor::OnDeleteObject();
+}
+
 void UICanvas::OnParentChanged()
 {
     // Base

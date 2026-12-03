@@ -2,6 +2,7 @@
 
 #include "ProbesRenderer.h"
 #include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
 #include "Engine/Renderer/RenderList.h"
 #include "ReflectionsPass.h"
 #include "Engine/Core/Config/GraphicsSettings.h"
@@ -502,7 +503,7 @@ void ProbesRendererService::OnRender(RenderTask* task, GPUContext* context)
             float farPlane = Math::Max(radius, nearPlane + METERS_TO_UNITS(1.0f));
             farPlane *= farPlane < 10000 ? 10 : 4;
             Function<bool(Actor*, const Vector3&, float&)> f(&FixFarPlane);
-            SceneQuery::TreeExecute<const Vector3&, float&>(f, position, farPlane);
+            if (!Renderer::GetPipeline()) SceneQuery::TreeExecute<const Vector3&, float&>(f, position, farPlane);
 
             // Setup view
             LargeWorlds::UpdateOrigin(_task->View.Origin, position);
@@ -554,7 +555,17 @@ void ProbesRendererService::OnRender(RenderTask* task, GPUContext* context)
         }
 
         // Render frame
-        Renderer::Render(_task);
+        if (auto* pipeline = Renderer::GetPipeline())
+        {
+            if (!pipeline->ExecuteCompositor(_task, pipeline->ProbeCaptureCompositor))
+            {
+                // Keep the previous published cube until all six fresh faces and filtered mips are complete.
+                _current.Actor->SetIsActive(isActorActive);
+                context->ResetState();
+                return;
+            }
+        }
+        else Renderer::Render(_task);
         context->ResetState();
 
         // Copy frame to cube face

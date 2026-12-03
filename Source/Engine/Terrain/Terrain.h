@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "Engine/Content/JsonAssetReference.h"
 #include "Engine/Content/Assets/MaterialBase.h"
@@ -47,6 +48,16 @@ API_CLASS(Sealed) class FLAXENGINE_API Terrain : public PhysicsColliderActor
 #endif
 {
     DECLARE_SCENE_OBJECT(Terrain);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    uint64 GetPipelineGeometryVersion() const { return _pipelineGeometryVersion; }
+    API_PROPERTY(Attributes="HideInEditor") RenderTransformID GetRenderTransformID() const { return _pipelineRegistration.GetTransformID(); }
+    void Initialize() override;
+    void OnDeleteObject() override;
+
     friend Terrain;
     friend TerrainPatch;
     friend TerrainChunk;
@@ -73,6 +84,7 @@ private:
     char _collisionLod;
     byte _lodCount;
     uint16 _chunkSize;
+    uint64 _pipelineGeometryVersion = 0;
     int32 _sceneRenderingKey = -1;
     float _scaleInLightmap;
     float _lodDistribution;

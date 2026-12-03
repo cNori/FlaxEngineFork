@@ -41,6 +41,7 @@ namespace FlaxEditor.Gizmo
 
             public Renderer()
             {
+            PipelineCategory = RenderPipelineOverlayCategory.Grid;
                 UseSingleTarget = true;
                 Location = PostProcessEffectLocation.Default;
                 Order = -100000; // Draw before any other editor shapes

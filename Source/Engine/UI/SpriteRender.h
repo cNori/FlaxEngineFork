@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "Engine/Level/Actor.h"
 #include "Engine/Content/Assets/MaterialBase.h"
@@ -14,6 +15,14 @@ API_CLASS(Attributes="ActorContextMenu(\"New/UI/Sprite Render\"), ActorToolbox(\
 class FLAXENGINE_API SpriteRender : public Actor
 {
     DECLARE_SCENE_OBJECT(SpriteRender);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    void Initialize() override;
+    void OnDeleteObject() override;
+
 private:
     Color _color;
     Float2 _size;

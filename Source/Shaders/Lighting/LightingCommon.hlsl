@@ -40,7 +40,7 @@ struct LightData
     float FalloffExponent;
     float InverseSquared;
     float RadiusInv;
-    float Dummy0;
+    float Dummy0; // Reserved V2 volume-shadow strength; zero on legacy paths.
 };
 
 // Structure that contains information about shadow sampling result
@@ -48,6 +48,8 @@ struct ShadowSample
 {
     float SurfaceShadow;
     float TransmissionShadow;
+    // Visibility for redistributed fog lighting; direct light retains SurfaceShadow.
+    float ScatteringShadow;
 };
 
 // Structure that contains information about direct lighting calculations result

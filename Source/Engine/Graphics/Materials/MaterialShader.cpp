@@ -1,9 +1,14 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "MaterialShader.h"
+#include "MaterialVolumeParticleData.h"
+#include "MaterialParams.h"
+#include "Engine/Particles/Graph/CPU/ParticleEmitterGraph.CPU.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Level/LargeWorlds.h"
 #include "Engine/Renderer/RenderList.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/RenderPipeline.h"
 #include "Engine/Graphics/Graphics.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/Graphics/GPUDevice.h"
@@ -11,6 +16,7 @@
 #include "Engine/Graphics/Shaders/GPUConstantBuffer.h"
 #include "Engine/Graphics/Shaders/GPUShader.h"
 #include "Engine/Engine/Time.h"
+#include "Engine/Engine/Engine.h"
 #include "Engine/Profiler/ProfilerMemory.h"
 #include "DecalMaterialShader.h"
 #include "PostFxMaterialShader.h"
@@ -21,6 +27,7 @@
 #include "ParticleMaterialShader.h"
 #include "DeformableMaterialShader.h"
 #include "VolumeParticleMaterialShader.h"
+#include "Engine/Renderer/DrawCall.h"
 
 GPU_CB_STRUCT(MaterialShaderDataPerView {
     Matrix ViewMatrix;
@@ -41,13 +48,24 @@ GPU_CB_STRUCT(MaterialShaderDataPerView {
     float ViewPadding0;
     float TestValue;
     float ScaledTimeParam;
+    float SceneFrameRate;
+    Float3 SceneTimePadding;
     });
+
+float IMaterial::BindParameters::GetSceneTimeSeconds()
+{
+#if USE_EDITOR
+    if(!Engine::IsPlayMode())return Time::Draw.UnscaledTime.GetTotalSeconds();
+#endif
+    return Time::Draw.Time.GetTotalSeconds();
+}
 
 IMaterial::BindParameters::BindParameters(::GPUContext* context, const ::RenderContext& renderContext)
     : GPUContext(context)
     , RenderContext(renderContext)
     , Time(Time::Draw.UnscaledTime.GetTotalSeconds())
-    , ScaledTime(Time::Draw.Time.GetTotalSeconds())
+    , ScaledTime(GetSceneTimeSeconds())
+    , SceneFrameRate(Renderer::GetPipeline() ? Math::Clamp(Renderer::GetPipeline()->SceneFrameRate, .001f, 1000.f) : 60.f)
 {
 }
 
@@ -83,12 +101,15 @@ void IMaterial::BindParameters::BindViewData()
     cb.ViewDir = view.Direction;
     cb.TimeParam = Time;
     cb.ScaledTimeParam = ScaledTime;
+    cb.SceneFrameRate = SceneFrameRate;
+    cb.SceneTimePadding = Float3::Zero;
     cb.ViewInfo = view.ViewInfo;
     cb.ScreenSize = view.ScreenSize;
     cb.TemporalAAJitter = view.TemporalAAJitter;
     cb.LargeWorldsChunkIndex = LargeWorlds::Enable ? (Float3)Int3(view.Origin / LargeWorlds::ChunkSize) : Float3::Zero;
     cb.LargeWorldsChunkSize = LargeWorlds::ChunkSize;
     cb.MaterialTextureMipBias = RenderContext.List->Setup.MaterialTextureMipBias;
+    cb.ViewPadding0 = RenderContext.IsShadowPass ? 1.0f : 0.0f;
     cb.TestValue = Graphics::TestValue;
 
     // Update constants
@@ -232,6 +253,7 @@ GPUShader* MaterialShader::GetShader() const
 
 DrawPass MaterialShader::GetDrawModes() const
 {
+    if (EnumHasNoneFlags(_info.GetOutputFlags(), MaterialOutputFlags::Surface)) return DrawPass::None;
     return _drawModes;
 }
 
@@ -286,8 +308,48 @@ bool MaterialShader::Load(MemoryReadStream& shaderCacheStream, const MaterialInf
     return false;
 }
 
+void MaterialShader::BindVolumeParticleAttributes(BindParameters& params, Span<byte> constants)
+{
+    if (!params.VolumeInjection || !params.VolumeParticle || !params.VolumeParticle->Buffer) return;
+    const auto& parameters = *params.ParamsLink->This;
+    for (int32 i = 0; i < parameters.Count(); i++)
+    {
+        const auto& parameter = parameters.At(i);
+        if (parameter.GetParameterType() == MaterialParameterType::Integer && parameter.GetName().StartsWith(TEXT("Particle.")))
+        {
+            const StringView name(parameter.GetName().Get() + 9, parameter.GetName().Length() - 9);
+            const int32 offset = params.VolumeParticle->Buffer->Layout->FindAttributeOffset(name, -1);
+            ASSERT(constants.Length() >= (int32)(parameter.GetBindOffset() + sizeof(int32)));
+            *((int32*)(constants.Get() + parameter.GetBindOffset())) = offset;
+        }
+    }
+}
+
+bool MaterialShader::BindVolumePipeline(BindParameters& params)
+{
+    if (!params.VolumeInjection)
+        return false;
+    auto*& state = params.VolumeParticle ? _volumeParticleState : _volumeState;
+    if (!state)
+    {
+        auto desc = GPUPipelineState::Description::Default;
+        desc.DepthEnable = desc.DepthWriteEnable = false;
+        desc.CullMode = CullMode::TwoSided;
+        desc.BlendMode = BlendingMode::Add;
+        desc.VS = _shader->GetVS("VS_MaterialVolume");
+        desc.GS = _shader->GetGS("GS_MaterialVolume");
+        desc.PS = _shader->GetPS(params.VolumeParticle ? "PS_MaterialVolumeParticle" : "PS_MaterialVolume");
+        state = GPUDevice::Instance->CreatePipelineState();
+        state->Init(desc);
+    }
+    params.GPUContext->SetState(state);
+    return true;
+}
+
 void MaterialShader::Unload()
 {
+    SAFE_DELETE_GPU_RESOURCE(_volumeState);
+    SAFE_DELETE_GPU_RESOURCE(_volumeParticleState);
     _isLoaded = false;
     _cb = nullptr;
     _cbData.Resize(0, false);

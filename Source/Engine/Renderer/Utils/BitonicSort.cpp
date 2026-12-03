@@ -63,6 +63,9 @@ bool BitonicSort::setupResources()
 
 void BitonicSort::Dispose()
 {
+#if COMPILE_WITH_DEV_ENV
+    if (_shader) _shader->Reloading.Unbind<BitonicSort, &BitonicSort::OnShaderReloading>(this);
+#endif
     RendererPass::Dispose();
 
     // Cleanup

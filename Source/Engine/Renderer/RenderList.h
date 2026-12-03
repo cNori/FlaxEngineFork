@@ -95,6 +95,14 @@ struct RenderDirectionalLightData : RenderLightData
 struct RenderLocalLightData : RenderLightData
 {
     GPUTexture* IESTexture;
+    MaterialBase* EmissionMaterial;
+    GPUTexture* EmissionTexture;
+    Float3 EmissionRight;
+    Float3 EmissionUp;
+    Float3 EmissionColor;
+    float EmissionPower;
+    Float3 EmissionPosition;
+    float EmissionScale;
 
     float Radius;
     float SourceRadius;
@@ -185,6 +193,7 @@ struct RenderFogData
 {
     IFogRenderer* Renderer;
     GPUTextureView* VolumetricFogTexture;
+    GPUTextureView* VolumetricTransmissionTexture = nullptr;
     ShaderExponentialHeightFogData ExponentialHeightFogData;
     ShaderVolumetricFogData VolumetricFogData;
     VolumetricFogOptions VolumetricFog;

@@ -1,6 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "ParticleEffect.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Particles.h"
 #include "Engine/Content/Deprecated.h"
 #include "Engine/Serialization/JsonTools.h"
@@ -609,17 +611,22 @@ bool ParticleEffect::HasContentLoaded() const
 
 void ParticleEffect::Draw(RenderContextBatch& renderContextBatch)
 {
+    DrawForPipeline(renderContextBatch, ParticleDrawTargets::All);
+}
+
+void ParticleEffect::DrawForPipeline(RenderContextBatch& renderContextBatch, ParticleDrawTargets targets)
+{
     const RenderContext& renderContext = renderContextBatch.GetMainContext();
     const RenderView& mainView = renderContext.View;
     if (mainView.Pass == DrawPass::GlobalSDF ||
         mainView.Pass == DrawPass::GlobalSurfaceAtlas ||
         EnumHasNoneFlags(mainView.Flags, ViewFlags::Particles))
         return;
-    auto drawState = renderContext.Buffers->GetGeometryDrawState(&GetScene()->Rendering, _sceneRenderingKey, this);
+    auto drawState = renderContext.Buffers->GetGeometryDrawState(GetScene() ? &GetScene()->Rendering : nullptr, _sceneRenderingKey, this);
     DrawPass drawModes = DrawModes;
     if (drawState && EnumHasAllFlags(renderContext.View.Flags, ViewFlags::OcclusionCulling) && renderContextBatch.Buffers->OcclusionCulling && !renderContextBatch.Buffers->OcclusionCulling->IsVisible(_box, *drawState))
         drawModes &= DrawPass::Depth;
-    Particles::DrawParticles(renderContextBatch, this, drawModes);
+    Particles::DrawParticles(renderContextBatch, this, drawModes, targets);
 
     // Cull again against the main context (if using multiple ones) to skip caching draw distance from shadow projections
     const BoundingSphere bounds(_sphere.Center - mainView.Origin, _sphere.Radius);
@@ -845,8 +852,31 @@ void ParticleEffect::OnActiveInTreeChanged()
 
 void ParticleEffect::OnTransformChanged()
 {
+    _pipelineRegistration.UpdateTransform();
     // Base
     Actor::OnTransformChanged();
 
     UpdateBounds();
+}
+
+void ParticleEffect::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineParticleEffectProxy(this) : nullptr);
+}
+void ParticleEffect::Initialize()
+{
+    Actor::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<ParticleEffect, &ParticleEffect::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void ParticleEffect::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<ParticleEffect, &ParticleEffect::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    Actor::OnDeleteObject();
 }

@@ -10,6 +10,17 @@ class GPUContext;
 struct RenderContext;
 struct RenderContextBatch;
 
+/// <summary>Explicit V2 routing for scene UI and editor overlays. Independent from post-process location.</summary>
+API_ENUM() enum class RenderPipelineOverlayCategory
+{
+    Custom,
+    UI,
+    Grid,
+    EditorIcons,
+    SelectionOutline,
+    Gizmos,
+};
+
 /// <summary>
 /// Custom PostFx which can modify final image by processing it with material based filters. The base class for all post process effects used by the graphics pipeline. Allows to extend frame rendering logic and apply custom effects such as outline, night vision, contrast etc.
 /// </summary>
@@ -20,6 +31,10 @@ API_CLASS(Abstract) class FLAXENGINE_API PostProcessEffect : public Script
 {
     API_AUTO_SERIALIZATION();
     DECLARE_SCRIPTING_TYPE(PostProcessEffect);
+public:
+    /// <summary>The V2 stage category responsible for this drawing provider.</summary>
+    API_FIELD(Attributes="HideInEditor") RenderPipelineOverlayCategory PipelineCategory = RenderPipelineOverlayCategory::Custom;
+
 
 public:
     /// <summary>

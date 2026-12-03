@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #pragma once
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 
 #include "../Actor.h"
 #include "Engine/Scripting/ScriptingObjectReference.h"
@@ -17,13 +18,23 @@ class FLAXENGINE_API ExponentialHeightFog : public Actor, public IFogRenderer
 {
     DECLARE_SCENE_OBJECT(ExponentialHeightFog);
 private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound=false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    ~ExponentialHeightFog() override;
+    void Initialize() override;
+    void OnDeleteObject() override;
+
+private:
     AssetReference<Shader> _shader;
     GPUPipelineStatePermutationsPs<2> _psFog;
     int32 _sceneRenderingKey = -1;
 
 public:
     /// <summary>
-    /// The fog density factor.
+    /// The reference extinction density at the actor height. A value of 1 corresponds to 0.1 per meter before Extinction Scale.
+    /// Density controls optical depth, not a percentage of occupied particles.
     /// </summary>
     API_FIELD(Attributes="EditorOrder(10), DefaultValue(0.02f), Limit(0.0000001f, 100.0f, 0.001f), EditorDisplay(\"Exponential Height Fog\")")
     float FogDensity = 0.02f;
@@ -123,6 +134,14 @@ public:
     /// </summary>
     API_FIELD(Attributes="EditorOrder(340), DefaultValue(1.0f), Limit(0.1f, 10, 0.1f), EditorDisplay(\"Volumetric Fog\", \"Extinction Scale\")")
     float VolumetricFogExtinctionScale = 1.0f;
+
+    /// <summary>Fraction of extinguished light redirected into a wider light field. Zero disables the scattered-light halo.</summary>
+    API_FIELD(Attributes="EditorOrder(345), DefaultValue(1.0f), Limit(0, 1, 0.01f), EditorDisplay(\"Volumetric Fog\", \"Light Diffusion\")")
+    float VolumetricFogScatteringIntensity = 1.0f;
+
+    /// <summary>Maximum light-scattering spread in centimeters. Also defines the local transport distance for directional light.</summary>
+    API_FIELD(Attributes="EditorOrder(346), DefaultValue(100.0f), Limit(1, 10000, 1), EditorDisplay(\"Volumetric Fog\", \"Scattering Distance\"), ValueCategory(Utils.ValueCategory.Distance)")
+    float VolumetricFogScatteringDistance = 100.0f;
 
     /// <summary>
     /// Distance over which volumetric fog should be computed. Larger values extend the effect into the distance but expose under-sampling artifacts in details.

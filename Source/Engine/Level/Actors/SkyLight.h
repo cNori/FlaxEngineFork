@@ -3,6 +3,7 @@
 #pragma once
 
 #include "Light.h"
+#include "Engine/Renderer/RendererV2/Proxys/RenderPipelineProxyRegistration.h"
 #include "Engine/Content/Assets/CubeTexture.h"
 #include "Engine/Content/AssetReference.h"
 
@@ -13,6 +14,17 @@ API_CLASS(Attributes="ActorContextMenu(\"New/Lights/Sky Light\"), ActorToolbox(\
 class FLAXENGINE_API SkyLight : public Light
 {
     DECLARE_SCENE_OBJECT(SkyLight);
+private:
+    RenderPipelineProxyRegistration _pipelineRegistration;
+    bool _pipelineRegistrationBound = false;
+    void RefreshRenderPipelineRegistration(RenderPipeline* pipeline);
+public:
+    ~SkyLight();
+    void Initialize() override;
+    void OnDeleteObject() override;
+    /// <summary>Appends Flax light data for a registered V2 proxy without scene collection.</summary>
+    void CollectLightData(RenderContext& renderContext);
+
 public:
     /// <summary>
     /// Sky light source mode.

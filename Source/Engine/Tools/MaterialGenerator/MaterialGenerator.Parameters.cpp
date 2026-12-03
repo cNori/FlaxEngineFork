@@ -79,6 +79,7 @@ void MaterialGenerator::ProcessGroupParameters(Box* box, Node* node, Value& valu
             case MaterialParameterType::GPUTexture:
                 sampleTexture(node, value, box, param, false);
                 break;
+            case MaterialParameterType::GPUBufferRaw:
             case MaterialParameterType::GPUBuffer:
                 value = Value(VariantType::Object, param->ShaderName);
                 break;

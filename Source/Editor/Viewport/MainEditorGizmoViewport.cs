@@ -45,6 +45,7 @@ namespace FlaxEditor.Viewport
             /// <inheritdoc />
             public EditorSpritesRenderer()
             {
+            PipelineCategory = RenderPipelineOverlayCategory.EditorIcons;
                 Order = -100000 + 1; // Draw after grid
                 UseSingleTarget = true;
             }
@@ -115,6 +116,7 @@ namespace FlaxEditor.Viewport
         private bool _gameViewActive;
         private ViewFlags _preGameViewFlags;
         private ViewMode _preGameViewViewMode;
+        private string _preGameViewCompositor;
         private bool _gameViewWasGridShown;
         private bool _gameViewWasFpsCounterShown;
         private bool _gameViewWasNavigationShown;
@@ -209,6 +211,7 @@ namespace FlaxEditor.Viewport
             Task.ViewFlags = ViewFlags.DefaultEditor;
             Task.Begin += OnBegin;
             Task.CollectDrawCalls += OnCollectDrawCalls;
+            Task.CollectPipelineDebugDraw += OnCollectPipelineDebugDraw;
             Task.PostRender += OnPostRender;
 
             // Render task after the main game task so streaming and render state data will use main game task instead of editor preview
@@ -422,6 +425,12 @@ namespace FlaxEditor.Viewport
             _debugDrawData.OnDraw(ref renderContext);
         }
 
+        private void OnCollectPipelineDebugDraw(ref RenderContext renderContext, RenderPipelineDebugDrawCategory category)
+        {
+            if (DrawDebugDraw && (renderContext.View.Flags & ViewFlags.DebugDraw) != 0)
+                _debugDrawData.DrawActorsForPipeline(category, category == RenderPipelineDebugDrawCategory.General);
+        }
+
         /// <inheritdoc />
         public void DrawEditorPrimitives(GPUContext context, ref RenderContext renderContext, GPUTexture target, GPUTexture targetDepth)
         {
@@ -435,7 +444,7 @@ namespace FlaxEditor.Viewport
             }
 
             // Draw selected objects debug shapes and visuals
-            if (DrawDebugDraw && (renderContext.View.Flags & ViewFlags.DebugDraw) == ViewFlags.DebugDraw)
+            if (Renderer.GetPipeline() == null && DrawDebugDraw && (renderContext.View.Flags & ViewFlags.DebugDraw) == ViewFlags.DebugDraw)
             {
                 _debugDrawData.DrawActors(true);
                 DebugDraw.Draw(ref renderContext, target.View(), targetDepth.View(), true);
@@ -547,6 +556,7 @@ namespace FlaxEditor.Viewport
                 // Cache flags & values
                 _preGameViewFlags = Task.ViewFlags;
                 _preGameViewViewMode = Task.ViewMode;
+                _preGameViewCompositor = Task.RenderPipelineCompositor;
                 _gameViewWasGridShown = Grid.Enabled;
                 _gameViewWasFpsCounterShown = ShowFpsCounter;
                 _gameViewWasNavigationShown = ShowNavigation;
@@ -555,6 +565,8 @@ namespace FlaxEditor.Viewport
             // Set flags & values
             Task.ViewFlags = _gameViewActive ? _preGameViewFlags : ViewFlags.DefaultGame;
             Task.ViewMode = _gameViewActive ? _preGameViewViewMode : ViewMode.Default;
+            Task.RenderPipelineCompositor = _gameViewActive ? _preGameViewCompositor : string.Empty;
+            Task.RenderPipelineSource = _gameViewActive ? RenderPipelineViewSource.EditorWorld : RenderPipelineViewSource.World;
             ShowFpsCounter = _gameViewActive && _gameViewWasFpsCounterShown;
             ShowNavigation = _gameViewActive && _gameViewWasNavigationShown;
             Grid.Enabled = _gameViewActive && _gameViewWasGridShown;

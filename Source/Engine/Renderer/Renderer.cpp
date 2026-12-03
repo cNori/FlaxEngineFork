@@ -1,8 +1,12 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
+#include "RendererV2/Proxys/IRenderPipelineMeshDataProxy.h"
+#include "RendererV2/Proxys/IRenderPipelineGeometryDataProxy.h"
+#include "RendererV2/RendererTypes/RPFlaxSpatialData.h"
 
 #include "Renderer.h"
-#include "Engine/Graphics/RendererV2/RenderCompositor.h"
-#include "Engine/Graphics/RendererV2/DefaultPipeline.h"
+#if USE_EDITOR
+#include "Engine/Debug/DebugDraw.h"
+#endif
 #include "Engine/Graphics/GPUContext.h"
 #include "Engine/Graphics/GPUPass.h"
 #include "Engine/Graphics/RenderTargetPool.h"
@@ -48,6 +52,9 @@
 #if GPU_ENABLE_DEVELOPMENT
 #include "Editor/QuadOverdrawPass.h"
 #endif
+#include "Engine/Core/Log.h"
+#include "RendererV2/RenderPipeline.h"
+#include "Engine/Scripting/Enums.h"
 
 #if USE_EDITOR
 // Additional options used in editor for lightmaps baking
@@ -58,7 +65,72 @@ bool IsBakingLightmaps = false;
 bool EnableLightmapsUsage = true;
 #endif
 
+JsonAssetReference<RenderPipeline> Renderer::PipelineAsset;
+ScriptingObjectReference<RenderPipeline> Renderer::Pipeline;
+Delegate<RenderPipeline*> Renderer::PipelineChanged;
+JsonAssetReference<RenderPipeline> Renderer::LightmapBakerPipelineAsset;
+ScriptingObjectReference<RenderPipeline> Renderer::LightmapBakerPipeline;
+
+namespace
+{
+    bool CustomPipelineActive = false;
+
+    RenderPipeline* ResolvePipeline(const JsonAssetReference<RenderPipeline>& assetReference, ScriptingObjectReference<RenderPipeline>& cached)
+    {
+        auto* asset = assetReference.Get();
+        if (!asset)
+            return cached.Get();
+        if (!asset->IsLoaded())
+            return nullptr;
+        auto* instance = assetReference.GetInstance();
+        if (cached.Get() != instance)
+        {
+            cached = instance;
+            if (instance)
+            {
+                instance->Init();
+                LOG(Info, "Loaded render pipeline: {0} ({1})", asset->GetPath(), ScriptingEnum::ToString(instance->GetInitializationStatus()));
+            }
+        }
+        return cached.Get();
+    }
+}
+
+RenderPipeline* Renderer::GetPipeline()
+{
+    auto* previous = Pipeline.Get();
+    auto* pipeline = ResolvePipeline(PipelineAsset, Pipeline);
+    CustomPipelineActive |= pipeline != nullptr;
+    if (pipeline != previous)
+        PipelineChanged(pipeline);
+    return pipeline;
+}
+
+RenderPipeline* Renderer::GetLightmapBakerPipeline()
+{
+    return ResolvePipeline(LightmapBakerPipelineAsset, LightmapBakerPipeline);
+}
+
 Array<RendererPassBase*> PassList;
+
+bool Renderer::PrepareDebugPasses()
+{
+#if GPU_ENABLE_DEVELOPMENT
+    RendererPassBase* passes[] = { GBufferPass::Instance(), LightPass::Instance(), QuadOverdrawPass::Instance() };
+    for (auto* pass : passes)
+    {
+        if (PassList.Contains(pass)) continue;
+        // Custom pipelines skip the legacy pass initializer during engine startup.
+        if (pass->Init())
+        {
+            pass->Dispose();
+            return false;
+        }
+        PassList.Add(pass);
+    }
+#endif
+    return true;
+}
 
 class RendererService : public EngineService
 {
@@ -79,19 +151,18 @@ void RenderInner(RenderContext& renderContext, RenderContextBatch& renderContext
 bool RendererService::Init()
 {
     PROFILE_MEM(Graphics);
+    Renderer::PipelineAsset = GraphicsSettings::Get()->PipelineAsset.Get();
+    auto* asset = Renderer::PipelineAsset.Get();
+    if (asset && !asset->WaitForLoaded())
+        Renderer::GetPipeline();
+    if (asset && !Renderer::Pipeline)
+        LOG(Warning, "Cannot load render pipeline '{0}'. Using the default renderer.", asset->GetPath());
 
-    //init crap
-    //magic flax maze bypass
-    MainRenderTask::Instance->CompositorV2 = New<RenderCompositor>();
-    //construct render pipeline here
-    auto defaultPipeline = MainRenderTask::Instance->CompositorV2->CreateRenderPipeline<DefaultPipeline>("DefaultPipeline");
-    if (defaultPipeline)
-    {
-        if (const auto* graphicsSettings = GraphicsSettings::Get())
-            defaultPipeline->GraphicSettings = graphicsSettings->RendererV2Settings;
-    }
-    MainRenderTask::Instance->CompositorV2->SetActivePipeline(defaultPipeline);
-
+    auto* bakerAsset = Renderer::LightmapBakerPipelineAsset.Get();
+    if (bakerAsset && !bakerAsset->WaitForLoaded())
+        Renderer::GetLightmapBakerPipeline();
+    if (Renderer::Pipeline)
+        return Renderer::Pipeline->GetInitializationStatus() == RenderPipelineInitializationStatus::Failed;
 
     // Register passes
     PassList.EnsureCapacity(64);
@@ -142,6 +213,9 @@ bool RendererService::Init()
 
 void RendererService::Dispose()
 {
+    Renderer::Pipeline = nullptr;
+    Renderer::LightmapBakerPipeline = nullptr;
+    CustomPipelineActive = false;
     // Dispose child services
     for (int32 i = 0; i < PassList.Count(); i++)
     {
@@ -220,6 +294,30 @@ void RenderLightBuffer(GPUContext* context, RenderContext& renderContext, GPUTex
 
 bool Renderer::IsReady()
 {
+    //this IsReady makes 0 sense but needs implementation
+    //it is used only by light map beaker Ä‚â€šÄąÂ»\_(-_-)_/Ä‚â€šÄąÂ»
+    //Renderer::Pipeline will have own ray-traced baker as off screen task
+    if (auto* pipeline = Renderer::GetPipeline())
+    {
+        switch (pipeline->GetInitializationStatus())
+        {
+        case Uninitialized:
+            return false;
+        case Ready:
+            return true;
+        case Loading:
+            return false;
+        case Failed:
+            return false;
+        default:
+            break;
+        }
+    }
+
+
+    if (CustomPipelineActive)
+        return false;
+
     // Warm up first (state getters initialize content loading so do it for all first)
     AtmosphereCache atmosphereCache;
     AtmospherePreCompute::GetCache(&atmosphereCache);
@@ -239,6 +337,23 @@ bool Renderer::IsReady()
 
 void Renderer::Render(SceneRenderTask* task)
 {
+#if USE_EDITOR
+    struct DebugFilterScope
+    {
+        void* Previous;
+        ~DebugFilterScope() { DebugDraw::SetTypeFilter(Previous); }
+    } debugFilterScope{DebugDraw::SetTypeFilter(task ? task->DebugDrawTypeFilter : nullptr)};
+#endif
+    if (auto* pipeline = Renderer::GetPipeline())
+    {
+        pipeline->Execute(task);
+        return;
+    }
+    // A JSON instance can be temporarily absent while assets or scripts reload.
+    if (CustomPipelineActive)
+        return;
+
+
     PROFILE_GPU_CPU_NAMED("Render Frame");
 
     // Prepare GPU context
@@ -364,6 +479,40 @@ void Renderer::DrawActors(RenderContext& renderContext, const Array<Actor*>& cus
 
 void Renderer::DrawActors(RenderContextBatch& renderContextBatch, const Array<Actor*>& customActors)
 {
+    if (auto* pipeline = Renderer::GetPipeline())
+    {
+        const auto proxies = pipeline->GetSharedDataProxies(TEXT("Scene.Objects"), TEXT("DataProxy"));
+        for (auto& context : renderContextBatch.Contexts)
+            for (auto* proxy : proxies)
+            {
+                if (!proxy) continue;
+                auto* source = proxy->GetSourceProxy();
+                if (!source || !source->IsVisible(context.Task)) continue;
+                if (customActors.HasItems())
+                {
+                    bool selected = false;
+                    for (auto* actor : customActors) if (actor && actor->GetID() == source->GetSourceID()) { selected = true; break; }
+                    if (!selected) continue;
+                }
+                if (auto* geometry = dynamic_cast<IRenderPipelineGeometryDataProxy*>(source)) geometry->SubmitGeometry(context);
+                else if (auto* mesh = dynamic_cast<IRenderPipelineMeshDataProxy*>(source))
+                {
+                    auto* transform = dynamic_cast<RPFlaxTransform*>(source->GetWorldTransform());
+                    if (!transform) continue;
+                    Transform relative = transform->Value; relative.Translation -= context.View.Origin;
+                    Matrix world; relative.GetWorld(world);
+                    if (!mesh->SubmitDraws(context, world))
+                        for (int section = 0; section < mesh->GetMeshCount(); section++)
+                        {
+                            auto* part = mesh->GetMesh(section); auto* material = mesh->GetMaterial(section);
+                            if (part && part->IsInitialized() && material && material->IsReady()) part->Draw(context, material, world, mesh->GetStaticFlags(), true, context.View.Pass);
+                        }
+                }
+            }
+        return;
+    }
+    if (CustomPipelineActive) return;
+
     if (customActors.HasItems())
     {
         // Draw custom actors
@@ -611,6 +760,10 @@ static void ProcessDrawCalls(GPUContext* context, RenderContext& renderContext, 
 
 void RenderInner(RenderContext& renderContext, RenderContextBatch& renderContextBatch)
 {
+    //Different work flow for objects rendering
+    if (Renderer::GetPipeline() || CustomPipelineActive)
+        return;
+
     auto context = GPUDevice::Instance->GetMainContext();
     ASSERT(renderContext.Buffers && renderContext.Buffers->GetWidth() > 0);
 

@@ -21,7 +21,7 @@
 #include "Engine/Level/Actors/PostFxVolume.h"
 #include "Engine/Engine/Units.h"
 
-static_assert(sizeof(DrawCall) <= 288, "Too big draw call data size.");
+static_assert(sizeof(DrawCall) <= 296, "Too big draw call data size.");
 static_assert(sizeof(DrawCall::Surface) >= sizeof(DrawCall::Terrain), "Wrong draw call data size.");
 static_assert(sizeof(DrawCall::Surface) >= sizeof(DrawCall::Particle), "Wrong draw call data size.");
 static_assert(sizeof(DrawCall::Surface) >= sizeof(DrawCall::Custom), "Wrong draw call data size.");
@@ -127,6 +127,7 @@ void RenderDirectionalLightData::SetShaderData(ShaderLightData& data, bool useSh
     data.MinRoughness = Math::Max(MinRoughness, MIN_ROUGHNESS);
     data.Position = Float3::Zero;
     data.ShadowsBufferAddress = useShadow ? ShadowsBufferAddress : 0;
+    data.Dummy0 = 0;
     data.Direction = -Direction;
     data.Radius = 0;
     data.FalloffExponent = 0;
@@ -153,6 +154,7 @@ void RenderSpotLightData::SetShaderData(ShaderLightData& data, bool useShadow) c
     data.MinRoughness = Math::Max(MinRoughness, MIN_ROUGHNESS);
     data.Position = Position;
     data.ShadowsBufferAddress = useShadow ? ShadowsBufferAddress : 0;
+    data.Dummy0 = 0;
     data.Direction = Direction;
     data.Radius = Radius;
     data.FalloffExponent = FallOffExponent;
@@ -170,6 +172,7 @@ void RenderPointLightData::SetShaderData(ShaderLightData& data, bool useShadow) 
     data.MinRoughness = Math::Max(MinRoughness, MIN_ROUGHNESS);
     data.Position = Position;
     data.ShadowsBufferAddress = useShadow ? ShadowsBufferAddress : 0;
+    data.Dummy0 = 0;
     data.Direction = Direction;
     data.Radius = Radius;
     data.FalloffExponent = FallOffExponent;
@@ -187,6 +190,7 @@ void RenderSkyLightData::SetShaderData(ShaderLightData& data, bool useShadow) co
     data.MinRoughness = MIN_ROUGHNESS;
     data.Position = Position;
     data.ShadowsBufferAddress = useShadow ? ShadowsBufferAddress : 0;
+    data.Dummy0 = 0;
     data.Direction = Float3::Forward;
     data.Radius = Radius;
     data.FalloffExponent = 0;
@@ -221,7 +225,7 @@ RenderFogData::RenderFogData()
     ExponentialHeightFogData.FogCutoffDistance = 0.1f;
     ExponentialHeightFogData.VolumetricFogMaxDistance = -1.0f;
     VolumetricFogData.GridSliceParameters = Float4::One;
-    VolumetricFogData.ScreenSize = VolumetricFogData.VolumeTexelSize = Float2::Zero;
+    VolumetricFogData.ViewUV = Float4(1, 1, 0, 0);
 }
 
 void RenderFogData::Init(const RenderView& view, IFogRenderer* renderer)
@@ -697,6 +701,8 @@ void RenderList::AddDrawCall(const RenderContext& renderContext, DrawPass drawMo
 #endif
 
     // Finalize draw call initialization
+    const auto& visibilityInfo = drawCall.Material->GetInfo();
+    drawCall.OcclusionQuery = EnumHasNoneFlags(visibilityInfo.UsageFlags, MaterialUsageFlags::UsePositionOffset | MaterialUsageFlags::UseDisplacement) && EnumHasNoneFlags(visibilityInfo.FeaturesFlags, MaterialFeaturesFlags::DisableDepthTest) ? renderContext.DrawVisibilityQuery : 0;
     drawCall.WorldDeterminant = drawCall.World.RotDeterminant() < 0 ? 1 : 0;
     CalculateSortKey(renderContext, drawCall, sortOrder);
 
@@ -743,6 +749,8 @@ void RenderList::AddDrawCall(const RenderContextBatch& renderContextBatch, DrawP
 
     // Finalize draw call initialization
     drawCall.WorldDeterminant = drawCall.World.RotDeterminant() < 0 ? 1 : 0;
+    const auto& visibilityInfo = drawCall.Material->GetInfo();
+    drawCall.OcclusionQuery = EnumHasNoneFlags(visibilityInfo.UsageFlags, MaterialUsageFlags::UsePositionOffset | MaterialUsageFlags::UseDisplacement) && EnumHasNoneFlags(visibilityInfo.FeaturesFlags, MaterialFeaturesFlags::DisableDepthTest) ? mainRenderContext.DrawVisibilityQuery : 0;
     CalculateSortKey(mainRenderContext, drawCall, sortOrder);
 
     // Append draw call data
@@ -919,6 +927,7 @@ void RenderList::SortDrawCalls(const RenderContext& renderContext, bool reverseD
                 const bool canBatch =
                         other.Material->CanUseInstancing(renderContext, otherHandler) &&
                         other.InstanceCount != 0 &&
+                        other.OcclusionQuery == drawCall.OcclusionQuery &&
                         drawCallHandler.CanBatch == otherHandler.CanBatch &&
                         drawCallHandler.CanBatch(drawCall, other, pass) &&
                         drawCall.StencilValue == other.StencilValue;
@@ -979,6 +988,9 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
     const auto* listData = list.Indices.Get();
     const auto* batchesData = list.Batches.Get();
     const auto context = GPUDevice::Instance->GetMainContext();
+    const uint64 outerPredicate = context->GetDrawPredicate();
+    struct PredicateScope { GPUContext* Context; uint64 Outer; ~PredicateScope() { Context->SetDrawPredicate(Outer); } } predicateScope{context, outerPredicate};
+    const auto applyVisibility = [&](const DrawCall& draw) { context->SetDrawPredicate(draw.OcclusionQuery ? draw.OcclusionQuery : outerPredicate); };
     bool useInstancing = list.CanUseInstancing && CanUseInstancing(renderContext.View.Pass) && GPUDevice::Instance->Limits.HasInstancing;
     TaaJitterRemoveContext taaJitterRemove(renderContext.View);
 
@@ -1098,11 +1110,13 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                     Platform::MemoryCopy(vbOffsets, activeDraw->Geometry.VertexBuffersOffsets, sizeof(DrawCall::Geometry.VertexBuffersOffsets));
                     context->BindIB(activeDraw->Geometry.IndexBuffer);
                     context->BindVB(GetVB(vb, ARRAY_COUNT(vb)), vbOffsets);
+                    applyVisibility(*activeDraw);
                     context->DrawIndexedInstanced(activeDraw->Draw.IndicesCount, activeCount, instanceBufferOffset, 0, activeDraw->Draw.StartIndex);
                     instanceBufferOffset += activeCount;
 
                     // Reset active draw
-                    activeDraw = drawCallsData + listData[batch.StartIndex + j];
+                    if (j < batch.BatchSize)
+                        activeDraw = drawCallsData + listData[batch.StartIndex + j];
                     activeCount = 1;
                 }
             }
@@ -1117,10 +1131,12 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
                 context->BindVB(GetVB(drawCall.Geometry.VertexBuffers, vbMax), drawCall.Geometry.VertexBuffersOffsets);
                 if (drawCall.InstanceCount == 0)
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
                 }
                 else
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, batch.InstanceCount, 0, 0, drawCall.Draw.StartIndex);
                 }
             }
@@ -1141,10 +1157,12 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
             if (drawCall.InstanceCount == 0)
             {
+                applyVisibility(drawCall);
                 context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
             }
             else
             {
+                applyVisibility(drawCall);
                 context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, batch.Instances.Count(), instanceBufferOffset, 0, drawCall.Draw.StartIndex);
                 instanceBufferOffset += batch.Instances.Count();
             }
@@ -1171,10 +1189,12 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
                 if (drawCall.InstanceCount == 0)
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
                 }
                 else
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, drawCall.InstanceCount, 0, 0, drawCall.Draw.StartIndex);
                 }
             }
@@ -1194,6 +1214,8 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
             {
                 perDraw.DrawObjectIndex = batch.ObjectsStartIndex + j;
                 context->UpdateCB(perDrawCB, &perDraw);
+
+                applyVisibility(drawCall);
 
                 context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, drawCall.InstanceCount, 0, 0, drawCall.Draw.StartIndex);
             }
@@ -1216,10 +1238,12 @@ void RenderList::ExecuteDrawCalls(const RenderContext& renderContext, DrawCallsL
 
                 if (drawCall.InstanceCount == 0)
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstancedIndirect(drawCall.Draw.IndirectArgsBuffer, drawCall.Draw.IndirectArgsOffset);
                 }
                 else
                 {
+                    applyVisibility(drawCall);
                     context->DrawIndexedInstanced(drawCall.Draw.IndicesCount, drawCall.InstanceCount, 0, 0, drawCall.Draw.StartIndex);
                 }
             }

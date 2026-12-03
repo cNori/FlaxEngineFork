@@ -89,10 +89,15 @@ namespace FlaxEditor
             }
         }
 
-        /// <summary>
-        /// Draws the collected actors via <see cref="DebugDraw"/>.
-        /// </summary>
-        /// <param name="drawScenes">True if draw all loaded scenes too, otherwise will draw only provided actors.</param>
+        /// <summary>Collects only the debug category requested by an explicit V2 stage.</summary>
+        public unsafe void DrawActorsForPipeline(RenderPipelineDebugDrawCategory category, bool drawScenes = true)
+        {
+            fixed (IntPtr* actors = ActorsPtrs)
+                DebugDraw.DrawActorsForPipeline(new IntPtr(actors), _actors.Count, category, drawScenes);
+        }
+
+        /// <summary>Draws the collected actors via DebugDraw.</summary>
+        /// <param name="drawScenes">Whether to include debug shapes from loaded scenes.</param>
         public unsafe void DrawActors(bool drawScenes = false)
         {
             fixed (IntPtr* actors = ActorsPtrs)

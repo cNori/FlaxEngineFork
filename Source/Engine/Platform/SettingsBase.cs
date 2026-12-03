@@ -41,8 +41,8 @@ namespace FlaxEditor.Content.Settings
         /// </summary>
         public GraphicsSettings()
         {
-            // Initialize PostFx settings with default options (C# structs don't support it)
-            PostProcessSettings = PostProcessSettings.Default;
+            // Global world settings have native defaults independent of image profiles.
+            GlobalIllumination = GlobalIlluminationSettings.Default;
         }
     }
 }

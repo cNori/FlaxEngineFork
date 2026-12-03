@@ -366,6 +366,12 @@ float3 FilterProbeRadiance(DDGIData data, Texture2D<float4> probesRadiance, floa
     uv /= textureSize;
     float3 radiance = probesRadiance.SampleLevel(SamplerLinearClamp, uv, 0).rgb;
 
+    // Below this threshold the rough filter has zero weight. Avoid its four
+    // additional texture reads, especially for masked smooth-mirror lookups.
+    BRANCH
+    if (roughness <= 0.4f)
+        return radiance;
+
     // Box-blur filter for roughness (not physically correct, but cheap)
     float2 uvBase = float2(coords.x * probeTexelSize, coords.y * probeTexelSize) + 1; // The first texel of the probe (skip 1px padding)
     float2 uvMin = uvBase / textureSize;
@@ -519,6 +525,16 @@ float3 SampleDDGIIrradiance(DDGIData data, Texture2D<snorm float4> probesData, T
     }
 
     return result;
+}
+
+// Samples cached directional radiance for an explicit specular continuation ray.
+// The caller supplies the path's viewing position in data.ViewPos for surface bias.
+float3 SampleDDGISpecularDirection(DDGIData data, Texture2D<snorm float4> probesData, Texture2D<float4> probesDistance, Texture2D<float4> probesRadiance, float3 worldPosition, float3 worldNormal, float roughness, float3 reflection, float bias = DDGI_DEFAULT_BIAS, float dither = 0.0f)
+{
+    if (data.CascadesCount == 0)
+        return 0;
+    DDGICascadeSampling cascade = GetDDGICascade(data, worldPosition, worldNormal, bias, dither);
+    return SampleDDGISpecularCascade(data, probesData, probesDistance, probesRadiance, worldPosition, worldNormal, roughness, reflection, cascade);
 }
 
 // Samples DDGI probes volume at the given world-space position and returns the specular reflections.

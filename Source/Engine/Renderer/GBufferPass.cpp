@@ -150,7 +150,7 @@ void DebugOverrideDrawCallsMaterial(const RenderContext& renderContext, IMateria
 
 #endif
 
-void GBufferPass::Fill(RenderContext& renderContext, GPUTexture* lightBuffer, bool reverseDepthComparison)
+void GBufferPass::Fill(RenderContext& renderContext, GPUTexture* lightBuffer)
 {
     PROFILE_GPU_CPU("GBuffer");
 
@@ -178,7 +178,7 @@ void GBufferPass::Fill(RenderContext& renderContext, GPUTexture* lightBuffer, bo
 
     // Clear GBuffer
     {
-        context->ClearDepth(*renderContext.Buffers->DepthBuffer, reverseDepthComparison ? GPU_DEPTH_RANGE_MIN : GPU_DEPTH_RANGE_MAX);
+        context->ClearDepth(*renderContext.Buffers->DepthBuffer);
         context->Clear(lightBuffer->View(), Color::Transparent);
         context->Clear(renderContext.Buffers->GBuffer0->View(), Color::Transparent);
         context->Clear(renderContext.Buffers->GBuffer1->View(), Color::Transparent);
@@ -405,9 +405,9 @@ void GBufferPass::OverrideDrawCalls(RenderContext& renderContext)
     }
 }
 
-void GBufferPass::DrawMaterialComplexity(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer)
+void GBufferPass::DrawMaterialComplexity(RenderContext& renderContext, GPUContext* context, GPUTextureView* lightBuffer, GPUTextureView* output)
 {
-    _materialComplexity->Draw(renderContext, context, lightBuffer);
+    _materialComplexity->Draw(renderContext, context, lightBuffer, output);
 }
 
 #endif

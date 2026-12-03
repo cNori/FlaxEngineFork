@@ -3,6 +3,17 @@
 #ifndef __MATERIAL_COMMON__
 #define __MATERIAL_COMMON__
 
+#if MATERIAL_EEVEE_SETTINGS
+#include "./Flax/Math/Noise.hlsl"
+// Decorrelate overlapping faces while keeping coverage deterministic between frames.
+float MaterialDitherThreshold(float2 pixel, float3 worldPosition)
+{
+    float2 offset = float2(dot(worldPosition, float3(0.75487766, 0.56984029, 0.43857902)),
+                           dot(worldPosition, float3(0.31830989, 0.61803399, 0.41421356)));
+    return max(InterleavedGradientNoise(pixel + offset), 0.000001);
+}
+#endif
+
 // Material input types
 #define MATERIAL_DOMAIN_SURFACE      0
 #define MATERIAL_DOMAIN_POSTPROCESS  1
@@ -145,6 +156,14 @@ struct Material
 {
     float3 Emissive;
     float Roughness;
+    float3 VolumeScattering;
+    float3 VolumeAbsorption;
+    float3 VolumeEmission;
+    float VolumeAnisotropy;
+    uint HasVolumeCoefficients;
+    float4 AOV0;
+    float4 AOV1;
+    float4 AOV2;
     float3 Color;
     float AO;
     float3 WorldNormal;
@@ -185,6 +204,8 @@ cbuffer ViewData : register(b1)
     float ViewPadding0;
     float TestValue;
     float ScaledTimeParam;
+    float SceneFrameRate;
+    float3 SceneTimePadding;
 };
 #endif
 

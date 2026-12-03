@@ -85,6 +85,7 @@ DEFINE_INTERNAL_CALL(void) DebugLogHandlerInternal_LogException(MObject* excepti
 namespace
 {
 #if COMPILE_WITH_PROFILER
+    thread_local Array<int32, InlinedAllocation<32>> ManagedEventsCPU;
     Array<int32, InlinedAllocation<32>> ManagedEventsGPU;
 #if TRACY_ENABLE && !PROFILE_CPU_USE_TRANSIENT_DATA
     CriticalSection ManagedSourceLocationsLocker;
@@ -107,7 +108,8 @@ DEFINE_INTERNAL_CALL(void) ProfilerInternal_BeginEvent(MString* nameObj)
 #if COMPILE_WITH_PROFILER
     StringView name;
     MUtils::ToString(nameObj, name);
-    ProfilerCPU::BeginEvent(*name);
+    // Preserve the token even when recording is disabled between BeginEvent and EndEvent.
+    ManagedEventsCPU.Add(ProfilerCPU::BeginEvent(*name));
 #if TRACY_ENABLE
 #if PROFILE_CPU_USE_TRANSIENT_DATA
     tracy::ScopedZone::Begin(__LINE__, __FILE__, strlen( __FILE__ ), __FUNCTION__, strlen( __FUNCTION__ ), name.Get(), name.Length() );
@@ -154,7 +156,12 @@ DEFINE_INTERNAL_CALL(void) ProfilerInternal_EndEvent()
         tracy::ScopedZone::End();
     }
 #endif
-    ProfilerCPU::EndEvent();
+    if (ManagedEventsCPU.HasItems())
+    {
+        const int32 index = ManagedEventsCPU.Last();
+        ManagedEventsCPU.RemoveLast();
+        ProfilerCPU::EndEvent(index);
+    }
 #endif
 }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 using System;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.ComponentModel;
 using FlaxEditor.Content;
@@ -22,7 +23,7 @@ namespace FlaxEditor.Windows.Assets
     /// <seealso cref="Material" />
     /// <seealso cref="MaterialSurface" />
     /// <seealso cref="MaterialPreview" />
-    public sealed class MaterialWindow : VisjectSurfaceWindow<Material, MaterialSurface, MaterialPreview>, ISearchWindow
+    public sealed partial class MaterialWindow : VisjectSurfaceWindow<Material, MaterialSurface, MaterialPreview>, ISearchWindow
     {
         private readonly ScriptType[] _newParameterTypes =
         {
@@ -50,59 +51,85 @@ namespace FlaxEditor.Windows.Assets
         /// </summary>
         private sealed class PropertiesProxy
         {
+            // EEVEE 4.2 surface settings. Tessellation remains in its existing section.
+            [EditorOrder(0), EditorDisplay("Settings", "Backface Culling: Camera"), VisibleIf(nameof(IsStandard)), DefaultValue(true), Tooltip("Hide back-facing polygons in camera rendering. Does not change shadow culling.")]
+            public bool BackfaceCulling
+            {
+                get => CullMode != CullMode.TwoSided;
+                set => CullMode = value ? CullMode.Normal : CullMode.TwoSided;
+            }
+
+            [EditorOrder(1), EditorDisplay("Settings", "Backface Culling: Shadow"), VisibleIf(nameof(IsStandard)), DefaultValue(false), Tooltip("Hide back-facing polygons in shadow maps independently of camera visibility.")]
+            public bool ShadowBackfaceCulling;
+
+            [EditorOrder(2), EditorDisplay("Settings"), VisibleIf(nameof(CanChooseRenderMethod)), DefaultValue(MaterialRenderMethod.Dithered), Tooltip("Dithered approximates transparency without sorting and may show noise. Blended uses smooth alpha blending and may show sorting artifacts. Use a comparison node before Alpha for hard cutouts.")]
+            public MaterialRenderMethod RenderMethod
+            {
+                get => _renderMethod;
+                set { _renderMethod = value; _preserveLegacyBlend = false; }
+            }
+            private MaterialRenderMethod _renderMethod;
+            private bool _preserveLegacyBlend;
+
+            [EditorOrder(3), EditorDisplay("Settings"), VisibleIf(nameof(IsStandard)), DefaultValue(true), Tooltip("Use the shader's alpha when casting shadows. Disable for a solid shadow silhouette. Object shadow visibility controls whether it casts shadows at all.")]
+            public bool TransparentShadows = true;
+
+            [EditorOrder(900), EditorDisplay("Advanced", "Show Advanced Settings"), NoSerialize, Tooltip("Show legacy and specialized Flax rendering options without changing their stored values.")]
+            public bool ShowAdvanced;
+
             // General
 
-            [EditorOrder(10), EditorDisplay("General"), Tooltip("Material domain type.")]
+            [HideInEditor]
             public MaterialDomain Domain;
 
-            [EditorOrder(20), VisibleIf(nameof(IsStandard)), EditorDisplay("General"), Tooltip("Defines how material inputs and properties are combined to result the final surface color.")]
+            [HideInEditor]
             public MaterialShadingModel ShadingModel;
 
-            [EditorOrder(30), VisibleIf(nameof(IsStandard)), EditorDisplay("General"), Tooltip("Determinates how materials' color should be blended with the background colors.")]
+            [HideInEditor]
             public MaterialBlendMode BlendMode;
 
             // Rendering
 
-            [EditorOrder(100), DefaultValue(CullMode.Normal), VisibleIf(nameof(IsStandard)), EditorDisplay("Rendering"), Tooltip("Defines the primitives culling mode used during geometry rendering.")]
+            [HideInEditor]
             public CullMode CullMode;
 
-            [EditorOrder(110), DefaultValue(false), VisibleIf(nameof(IsStandardOrGUI)), EditorDisplay("Rendering"), Tooltip("If checked, geometry will be rendered in wireframe mode without solid triangles fill.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(110), DefaultValue(false), VisibleIf(nameof(IsStandardOrGUI)), EditorDisplay("Advanced"), Tooltip("If checked, geometry will be rendered in wireframe mode without solid triangles fill.")]
             public bool Wireframe;
 
-            [EditorOrder(120), DefaultValue(true), VisibleIf(nameof(IsStandard)), EditorDisplay("Rendering"), Tooltip("Enables performing depth test during material rendering.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(120), DefaultValue(true), VisibleIf(nameof(IsStandard)), EditorDisplay("Advanced"), Tooltip("Enables performing depth test during material rendering.")]
             public bool DepthTest;
 
-            [EditorOrder(130), DefaultValue(true), VisibleIf(nameof(IsStandard)), EditorDisplay("Rendering"), Tooltip("Enable writing to the depth buffer during material rendering.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(130), DefaultValue(true), VisibleIf(nameof(IsStandard)), EditorDisplay("Advanced"), Tooltip("Enable writing to the depth buffer during material rendering.")]
             public bool DepthWrite;
 
             // Transparency
 
-            [EditorOrder(200), DefaultValue(MaterialTransparentLightingMode.Surface), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Transparent material lighting mode.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(200), DefaultValue(MaterialTransparentLightingMode.Surface), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Transparent material lighting mode.")]
             public MaterialTransparentLightingMode TransparentLightingMode;
 
-            [EditorOrder(205), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables reflections when rendering material.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(205), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables reflections when rendering material.")]
             public bool EnableReflections;
 
             [VisibleIf(nameof(EnableReflections))]
-            [EditorOrder(210), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables Screen Space Reflections when rendering material.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(210), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables Screen Space Reflections when rendering material.")]
             public bool EnableScreenSpaceReflections;
 
-            [EditorOrder(210), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables fog effects when rendering material.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(210), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables fog effects when rendering material.")]
             public bool EnableFog;
 
-            [EditorOrder(220), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables distortion effect when rendering.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(220), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables distortion effect when rendering.")]
             public bool EnableDistortion;
 
-            [EditorOrder(221), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables shadows sampling for lights when rendering material.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(221), DefaultValue(true), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables shadows sampling for lights when rendering material.")]
             public bool EnableShadows;
 
-            [EditorOrder(224), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables sampling Global Illumination in material (eg. light probes or volumetric lightmap).")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(224), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables sampling Global Illumination in material (eg. light probes or volumetric lightmap).")]
             public bool EnableGlobalIllumination;
 
-            [EditorOrder(225), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Enables refraction offset based on the difference between the per-pixel normal and the per-vertex normal. Useful for large water-like surfaces.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(225), DefaultValue(false), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced"), Tooltip("Enables refraction offset based on the difference between the per-pixel normal and the per-vertex normal. Useful for large water-like surfaces.")]
             public bool PixelNormalOffsetRefraction;
 
-            [EditorOrder(230), DefaultValue(0.12f), VisibleIf(nameof(IsForward)), EditorDisplay("Transparency"), Tooltip("Controls opacity values clipping point."), Limit(0.0f, 1.0f, 0.01f)]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(230), DefaultValue(0.12f), VisibleIf(nameof(IsForward)), EditorDisplay("Advanced", "Legacy Opacity Threshold"), Tooltip("Cutoff used by legacy transparent depth rendering. EEVEE transparent shadows use material alpha directly."), Limit(0.0f, 1.0f, 0.01f)]
             public float OpacityThreshold;
 
             // Tessellation
@@ -115,19 +142,19 @@ namespace FlaxEditor.Windows.Assets
 
             // Misc
 
-            [EditorOrder(400), DefaultValue(false), VisibleIf(nameof(IsStandard)), EditorDisplay("Misc"), Tooltip("If checked, material input normal will be assumed as world-space rather than tangent-space.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(400), DefaultValue(false), VisibleIf(nameof(IsStandard)), EditorDisplay("Advanced"), Tooltip("If checked, material input normal will be assumed as world-space rather than tangent-space.")]
             public bool InputWorldSpaceNormal;
 
-            [EditorOrder(410), DefaultValue(false), VisibleIf(nameof(IsStandard)), EditorDisplay("Misc", "Dithered LOD Transition"), Tooltip("If checked, material uses dithered model LOD transition for smoother LODs switching.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(410), DefaultValue(false), VisibleIf(nameof(IsStandard)), EditorDisplay("Advanced", "Dithered LOD Transition"), Tooltip("If checked, material uses dithered model LOD transition for smoother LODs switching.")]
             public bool DitheredLODTransition;
 
-            [EditorOrder(420), DefaultValue(0.3f), VisibleIf(nameof(IsStandard)), EditorDisplay("Misc"), Tooltip("Controls mask values clipping point."), Limit(0.0f, 1.0f, 0.01f)]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(420), DefaultValue(0.3f), VisibleIf(nameof(IsStandard)), EditorDisplay("Advanced", "Legacy Mask Threshold"), Tooltip("Cutoff for legacy material masking. For the EEVEE render methods, build cutouts with a comparison node before Alpha."), Limit(0.0f, 1.0f, 0.01f)]
             public float MaskThreshold;
 
-            [EditorOrder(430), DefaultValue(MaterialDecalBlendingMode.Translucent), VisibleIf(nameof(IsDecal)), EditorDisplay("Misc"), Tooltip("The decal material blending mode.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(430), DefaultValue(MaterialDecalBlendingMode.Translucent), VisibleIf(nameof(IsDecal)), EditorDisplay("Advanced"), Tooltip("The decal material blending mode.")]
             public MaterialDecalBlendingMode DecalBlendingMode;
 
-            [EditorOrder(440), DefaultValue(MaterialPostFxLocation.AfterPostProcessingPass), VisibleIf(nameof(IsPostProcess)), EditorDisplay("Misc"), Tooltip("The post fx material rendering location.")]
+            [VisibleIf(nameof(ShowAdvanced)), EditorOrder(440), DefaultValue(MaterialPostFxLocation.AfterPostProcessingPass), VisibleIf(nameof(IsPostProcess)), EditorDisplay("Advanced"), Tooltip("The post fx material rendering location.")]
             public MaterialPostFxLocation PostFxLocation;
 
             // Parameters
@@ -146,11 +173,13 @@ namespace FlaxEditor.Windows.Assets
 
             // Visibility conditionals
 
+            private bool CanChooseRenderMethod => Domain == MaterialDomain.Surface || Domain == MaterialDomain.Particle || Domain == MaterialDomain.Deformable;
+
             private bool IsPostProcess => Domain == MaterialDomain.PostProcess;
             private bool IsDecal => Domain == MaterialDomain.Decal;
             private bool IsGUI => Domain == MaterialDomain.GUI;
             private bool IsStandard => Domain == MaterialDomain.Surface || Domain == MaterialDomain.Terrain || Domain == MaterialDomain.Particle || Domain == MaterialDomain.Deformable;
-            private bool IsForward => Domain == MaterialDomain.Particle || ((Domain == MaterialDomain.Deformable || Domain == MaterialDomain.Surface) && BlendMode != MaterialBlendMode.Opaque);
+            private bool IsForward => Domain == MaterialDomain.Particle || ((Domain == MaterialDomain.Deformable || Domain == MaterialDomain.Surface) && RenderMethod == MaterialRenderMethod.Blended);
             private bool IsStandardOrGUI => IsStandard || IsGUI;
 
             /// <summary>
@@ -164,6 +193,9 @@ namespace FlaxEditor.Windows.Assets
                 var info = material.Info;
                 Wireframe = (info.FeaturesFlags & MaterialFeaturesFlags.Wireframe) != 0;
                 CullMode = info.CullMode;
+                ShadowBackfaceCulling = (info.FeaturesFlags & MaterialFeaturesFlags.ShadowBackfaceCulling) != 0;
+                RenderMethod = info.BlendMode == MaterialBlendMode.Opaque ? MaterialRenderMethod.Dithered : MaterialRenderMethod.Blended;
+                TransparentShadows = (info.FeaturesFlags & MaterialFeaturesFlags.OpaqueShadows) == 0;
                 DepthTest = (info.FeaturesFlags & MaterialFeaturesFlags.DisableDepthTest) == 0;
                 DepthWrite = (info.FeaturesFlags & MaterialFeaturesFlags.DisableDepthWrite) == 0;
                 EnableReflections = (info.FeaturesFlags & MaterialFeaturesFlags.DisableReflections) == 0;
@@ -183,6 +215,7 @@ namespace FlaxEditor.Windows.Assets
                 TransparentLightingMode = info.TransparentLightingMode;
                 PostFxLocation = info.PostFxLocation;
                 BlendMode = info.BlendMode;
+                _preserveLegacyBlend = BlendMode == MaterialBlendMode.Additive || BlendMode == MaterialBlendMode.Multiply;
                 ShadingModel = info.ShadingModel;
                 Domain = info.Domain;
 
@@ -232,6 +265,19 @@ namespace FlaxEditor.Windows.Assets
                 info.BlendMode = BlendMode;
                 info.ShadingModel = ShadingModel;
                 info.Domain = Domain;
+                if (IsStandard)
+                {
+                    // These are material-wide rasterization decisions, not BSDF-node options.
+                    info.FeaturesFlags |= MaterialFeaturesFlags.MaterialSettings;
+                    if (RenderMethod == MaterialRenderMethod.Dithered)
+                    {
+                        info.BlendMode = MaterialBlendMode.Opaque;
+                        info.FeaturesFlags |= MaterialFeaturesFlags.DitheredTransparency;
+                    }
+                    else info.BlendMode = _preserveLegacyBlend ? BlendMode : MaterialBlendMode.Transparent;
+                    if (!TransparentShadows) info.FeaturesFlags |= MaterialFeaturesFlags.OpaqueShadows;
+                    if (ShadowBackfaceCulling) info.FeaturesFlags |= MaterialFeaturesFlags.ShadowBackfaceCulling;
+                }
             }
 
             /// <summary>
@@ -245,6 +291,119 @@ namespace FlaxEditor.Windows.Assets
         }
 
         private readonly PropertiesProxy _properties;
+
+        private sealed class PreviewCompilation
+        {
+            public int Revision;
+            public Material Material;
+            public Exception Error;
+        }
+
+        private Task<PreviewCompilation> _previewCompilation;
+        private PreviewCompilation _loadingPreview;
+        private byte[] _surfaceSnapshot;
+        private byte[] _previewSurfaceSnapshot;
+        private readonly MaterialPreviewParameters _previewParameters = new MaterialPreviewParameters();
+        private MaterialInfo _snapshotInfo;
+        private DateTime _compileAfter;
+        private int _surfaceRevision;
+        private int _requestedRevision;
+        private int _previewRevision;
+        private bool _unlinked;
+
+        private static PreviewCompilation CompilePreview(string sourcePath, byte[] surface, MaterialInfo info, int revision)
+        {
+            var result = new PreviewCompilation { Revision = revision };
+            try
+            {
+                // Compile a separate asset: the visible material and its GPU shader
+                // stay valid until the replacement has finished loading successfully.
+                if (Editor.Instance.ContentEditing.FastTempAssetClone(sourcePath, out var path))
+                    throw new InvalidOperationException("Cannot clone material preview.");
+                var material = FlaxEngine.Content.LoadAsync<Material>(path);
+                if (!material || (material.WaitForLoaded() && !material.LastLoadFailed) || material.SaveSurface(surface, info))
+                    throw new InvalidOperationException("Cannot prepare material preview.");
+                result.Material = material;
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex;
+            }
+            return result;
+        }
+
+        /// <inheritdoc />
+        public override void Update(float deltaTime)
+        {
+            base.Update(deltaTime);
+            if (_unlinked)
+                return;
+            UpdateNodePreviews();
+            if (_previewCompilation != null && _previewCompilation.IsCompleted)
+            {
+                var result = _previewCompilation.Result;
+                _previewCompilation = null;
+                if (result.Revision == _surfaceRevision)
+                {
+                    if (result.Material)
+                    {
+                        // Reload must be initiated on the main thread: Asset.Reload
+                        // called from a worker only schedules a future main-thread
+                        // action, so WaitForLoaded there could observe the old shader.
+                        // The actual source generation/compilation uses the content
+                        // loader; poll its completion without waiting here.
+                        result.Material.Reload();
+                        _loadingPreview = result;
+                    }
+                    else
+                    {
+                        Editor.LogError(result.Error?.ToString());
+                    }
+                }
+            }
+            if (_loadingPreview != null && (_loadingPreview.Material.IsLoaded || _loadingPreview.Material.LastLoadFailed))
+            {
+                var result = _loadingPreview;
+                _loadingPreview = null;
+                // A slow result must never replace a more recent edit (including undo).
+                if (result.Revision == _surfaceRevision)
+                {
+                    if (result.Material.IsLoaded)
+                    {
+                        _asset = result.Material;
+                        // Parameter tweaks do not trigger graph recompilation. Keep any
+                        // values edited while this snapshot was compiling.
+                        foreach (var parameter in _asset.Parameters)
+                        {
+                            foreach (var source in _surface.Parameters)
+                            {
+                                if (parameter.ParameterID != source.ID)
+                                    continue;
+                                parameter.Value = source.Value;
+                                break;
+                            }
+                        }
+                        _previewParameters.Apply(_asset);
+                        _preview.Material = _asset;
+                        _previewRevision = result.Revision;
+                    }
+                    else
+                    {
+                        Editor.LogError("Cannot compile material preview. See shader errors in the log.");
+                    }
+                }
+            }
+            if (_previewCompilation == null && _loadingPreview == null && _surfaceSnapshot != null &&
+                _requestedRevision != _surfaceRevision && DateTime.UtcNow >= _compileAfter)
+            {
+                var path = _asset.Path;
+                var surface = _previewSurfaceSnapshot ?? _surfaceSnapshot;
+                var info = _snapshotInfo;
+                var revision = _surfaceRevision;
+                _requestedRevision = revision;
+                _previewCompilation = Task.Run(() => CompilePreview(path, surface, info, revision));
+            }
+        }
 
         /// <inheritdoc />
         public MaterialWindow(Editor editor, AssetItem item)
@@ -296,7 +455,7 @@ namespace FlaxEditor.Windows.Assets
         {
             get
             {
-                var mainNode = _surface.FindNode(1, 1) as Surface.Archetypes.Material.SurfaceNodeMaterial;
+                var mainNode = (_surface.FindNode(1, 55) ?? _surface.FindNode(1, 1)) as Surface.Archetypes.Material.SurfaceNodeMaterial;
                 if (mainNode == null)
                 {
                     Editor.LogError("Failed to find main material node.");
@@ -336,6 +495,14 @@ namespace FlaxEditor.Windows.Assets
         /// <inheritdoc />
         protected override void UnlinkItem()
         {
+            _unlinked = true;
+            ClearNodePreviews();
+            _surfaceRevision++;
+            _surfaceSnapshot = null;
+            // The worker owns its temporary asset and never calls into this window.
+            // Closing, discarding or scripts reload must not wait on compilation.
+            _previewCompilation = null;
+            _loadingPreview = null;
             _properties.OnClean();
             _preview.Material = null;
 
@@ -345,6 +512,7 @@ namespace FlaxEditor.Windows.Assets
         /// <inheritdoc />
         protected override void OnAssetLinked()
         {
+            _unlinked = false;
             _preview.Material = _asset;
 
             base.OnAssetLinked();
@@ -356,23 +524,44 @@ namespace FlaxEditor.Windows.Assets
         /// <inheritdoc />
         public override byte[] SurfaceData
         {
-            get => _asset.LoadSurface(true);
+            get => _surfaceSnapshot ?? _asset.LoadSurface(true);
             set
             {
+                // Only graph serialization and UI settings capture run on the UI thread.
+                // Rapid edits replace this snapshot instead of queuing every intermediate shader.
                 FillMaterialInfo(out var info);
-                if (_asset.SaveSurface(value, info))
+                _surfaceSnapshot = (byte[])value.Clone();
+                if (_previewSurfaceSnapshot != null && info.Equals(_snapshotInfo) && _previewParameters.TryUpdateValues(_surface))
                 {
-                    _surface.MarkAsEdited();
-                    Editor.LogError("Failed to save surface data");
+                    _previewParameters.Apply(_asset);
+                    RefreshNodePreviews();
+                    return;
                 }
-                _asset.Reload();
-                _asset.WaitForLoaded();
+                var preview = _previewParameters.Build(_surfaceSnapshot);
+                var changed = !info.Equals(_snapshotInfo) || _previewSurfaceSnapshot == null ||
+                              !System.Linq.Enumerable.SequenceEqual(preview, _previewSurfaceSnapshot);
+                _snapshotInfo = info;
+                _previewSurfaceSnapshot = preview;
+                _previewParameters.Apply(_asset);
+                RefreshNodePreviews();
+                if (changed)
+                {
+                    _surfaceRevision++;
+                    _compileAfter = DateTime.UtcNow.AddMilliseconds(150);
+                }
             }
         }
 
         /// <inheritdoc />
         protected override bool LoadSurface()
         {
+            // Explicit reload/reimport replaces the editing state; a pending old
+            // preview must not overwrite it when its worker eventually finishes.
+            _surfaceSnapshot = null;
+            _previewSurfaceSnapshot = null;
+            _previewParameters.Values.Clear();
+            _surfaceRevision++;
+            _requestedRevision = _previewRevision = _surfaceRevision;
             // Init material properties and parameters proxy
             _properties.OnLoad(this);
 
@@ -389,8 +578,7 @@ namespace FlaxEditor.Windows.Assets
         /// <inheritdoc />
         protected override bool SaveSurface()
         {
-            _surface.Save();
-            return false;
+            return _surface.Save();
         }
 
         /// <inheritdoc />
@@ -399,6 +587,8 @@ namespace FlaxEditor.Windows.Assets
             _propertiesEditor.Select(_properties);
 
             base.OnSurfaceEditingStart();
+            // Prepare uniforms once on opening, before the first slider edit.
+            _surface.Save();
         }
 
         /// <inheritdoc />
@@ -407,12 +597,23 @@ namespace FlaxEditor.Windows.Assets
         /// <inheritdoc />
         protected override bool SaveToOriginal()
         {
-            // Copy shader cache from the temporary Particle Emitter (will skip compilation on Reload - faster)
-            Guid dstId = _item.ID;
-            Guid srcId = _asset.ID;
-            Editor.Internal_CopyCache(ref dstId, ref srcId);
-
-            return base.SaveToOriginal();
+            // Saving persists the newest graph, even while an older preview is compiling.
+            // Do not copy a stale temporary file or wait for its shader compilation.
+            FillMaterialInfo(out var info);
+            var original = FlaxEngine.Content.LoadAsync<Material>(_item.ID);
+            if (!original || original.SaveSurface(_surfaceSnapshot ?? SurfaceData, info))
+            {
+                Editor.LogError("Failed to save material surface data.");
+                return true;
+            }
+            if (_previewParameters.Values.Count == 0 && _previewRevision == _surfaceRevision)
+            {
+                Guid dstId = _item.ID;
+                Guid srcId = _asset.ID;
+                Editor.Internal_CopyCache(ref dstId, ref srcId);
+            }
+            original.Reload();
+            return false;
         }
 
         /// <inheritdoc />

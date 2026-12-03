@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using FlaxEditor.CustomEditors;
 using FlaxEditor.CustomEditors.Editors;
 using FlaxEditor.GUI;
@@ -1380,6 +1381,106 @@ namespace FlaxEditor.Surface.Archetypes
         /// <summary>
         /// The nodes for that group.
         /// </summary>
+        private sealed class ShaderTempNode : SurfaceNode
+        {
+            private bool _updating;
+            private ComboBoxElement _names;
+            private static readonly Type[] Types = { typeof(float), typeof(Float2), typeof(Float3), typeof(Float4), typeof(int), typeof(bool), typeof(Int2), typeof(Int3), typeof(Int4), typeof(uint) };
+            public ShaderTempNode(uint id, VisjectSurfaceContext context, NodeArchetype arch, GroupArchetype group) : base(id, context, arch, group) { }
+            public override void OnSurfaceLoaded(SurfaceNodeActions action)
+            {
+                base.OnSurfaceLoaded(action);
+                if (Archetype.TypeID != 37)
+                {
+                    _names = GetChild<ComboBoxElement>();
+                    _names.SelectedIndexChanged += Selected;
+                }
+                Context.Modified += Modified;
+                Refresh();
+            }
+            private void Modified(VisjectSurfaceContext context, bool graphEdited) { if (graphEdited) Refresh(); }
+            private void Selected(FlaxEditor.GUI.ComboBox combo)
+            {
+                if (!_updating && combo.SelectedItem != null) SetValue(0, combo.SelectedItem);
+            }
+            public override void OnDestroy() { Context.Modified -= Modified; base.OnDestroy(); }
+            public override void OnValuesChanged() { base.OnValuesChanged(); Refresh(); }
+            public override void ConnectionTick(Box box) { base.ConnectionTick(box); Refresh(); }
+            private void Refresh()
+            {
+                if (_updating || Values.Length < 3) return;
+                _updating = true;
+                try
+                {
+                    int index = Values[1] is int value ? value : 0;
+                    if (Archetype.TypeID == 37)
+                    {
+                        var initial = GetBox(1);
+                        if (initial != null && initial.HasAnyConnection)
+                        {
+                            int inferred = Array.IndexOf(Types, initial.Connections[0].CurrentType.Type);
+                            if (inferred >= 0 && inferred != index) { index = inferred; SetValue(1,index); }
+                        }
+                        // Keep old connected Declare execution paths loadable, while
+                        // new declarations are pure metadata with no flow requirement.
+                        var input=GetBox(0);var then=GetBox(2);
+                        if(input!=null)input.Visible=input.HasAnyConnection;
+                        if(then!=null)then.Visible=then.HasAnyConnection;
+                    }
+                    else
+                    {
+                        string selected = Values[0] as string;
+                        var declarations = Context.Nodes.Where(n=>n.GroupArchetype.GroupID==7 && n.Archetype.TypeID==37 && n.Values.Length>1).ToArray();
+                        if (_names != null)
+                        {
+                            _names.ClearItems();
+                            foreach (var name in declarations.Select(n=>n.Values[0] as string).Where(n=>!string.IsNullOrEmpty(n)).Distinct().OrderBy(n=>n)) _names.AddItem(name);
+                            _names.SelectedItem=selected;
+                        }
+                        var declaration=declarations.FirstOrDefault(n=>(n.Values[0] as string)==selected);
+                        if(declaration!=null)index=(int)declaration.Values[1];
+                        if(index!=(int)Values[1])SetValue(1,index);
+                    }
+                    var box=GetBox(Archetype.TypeID==39?0:1);
+                    if(box!=null)box.CurrentType=new ScriptType(Types[Mathf.Clamp(index,0,Types.Length-1)]);
+                }
+                finally { _updating=false; }
+            }
+        }
+
+        private static NodeArchetype ShaderTemp(ushort id, string title)
+        {
+            bool getter=id==39, declaration=id==37;
+            var elements=new List<NodeElementArchetype>();
+            if(declaration)
+            {
+                elements.Add(NodeElementArchetype.Factory.TextBox(0,0,190,18,0,false));
+                elements.Add(NodeElementArchetype.Factory.ComboBox(0,22,190,1,new[]{"Float","Vector 2","Vector 3","Vector 4","Integer","Boolean","Integer 2","Integer 3","Integer 4","Unsigned Integer"}));
+                elements.Add(NodeElementArchetype.Factory.Input(3,"Initial",true,typeof(float),1,2));
+                elements.Add(NodeElementArchetype.Factory.Input(4,"Execute (legacy reset)",true,typeof(MaterialExecutionFlow),0));
+                elements.Add(NodeElementArchetype.Factory.Output(4,"Then",typeof(MaterialExecutionFlow),2,true));
+            }
+            else
+            {
+                elements.Add(NodeElementArchetype.Factory.ComboBox(0,0,190));
+                if(getter)elements.Add(NodeElementArchetype.Factory.Output(2,"Value",typeof(float),0));
+                else
+                {
+                    elements.Add(NodeElementArchetype.Factory.Input(2,"Execute",true,typeof(MaterialExecutionFlow),0));
+                    elements.Add(NodeElementArchetype.Factory.Input(3,"Value",true,typeof(float),1,2));
+                    elements.Add(NodeElementArchetype.Factory.Output(2,"Then",typeof(MaterialExecutionFlow),2,true));
+                }
+            }
+            return new NodeArchetype
+            {
+                TypeID=id,Title=title,Flags=NodeFlags.MaterialGraph,Size=new Float2(220,declaration?120:getter?60:90),
+                Description=declaration?"Declares a named shader-local value. No execution connection is required; type can be chosen or inferred from Initial.":
+                    getter?"Reads a named shader-local value without execution pins. Type comes from its declaration.":"Selects a declared temporary and assigns it during execution. Type comes from the declaration.",
+                DefaultValues=new object[]{"Temp",0,0.0f},Elements=elements.ToArray(),
+                Create=(nodeID,context,arch,group)=>new ShaderTempNode(nodeID,context,arch,group),
+            };
+        }
+
         public static NodeArchetype[] Nodes =
         {
             new NodeArchetype
@@ -1868,6 +1969,62 @@ namespace FlaxEditor.Surface.Archetypes
             Noise(32, "Worley Noise", typeof(Float2), typeof(Float2), "Worley noise (cellar noise with standard 3x3 search window for F1 and F2 values)."),
             Noise(33, "Voronoi Noise", typeof(Float3), typeof(Float2), "Voronoi noise (X=minDistToCell, Y=randomColor, Z=minEdgeDistance)."),
             Noise(34, "Custom Noise", typeof(float), typeof(Float3), "Custom noise function (3D -> 1D)."),
+            new NodeArchetype
+            {
+                TypeID = 35, Title = "Shader If",
+                AlternativeTitles = new[] { "if", "branch" },
+                Description = "Executes True or False, then continues through Completed. Writes to outer temps are visible after Completed.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(190, 80),
+                DefaultValues = new object[] { false },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute", true, typeof(MaterialExecutionFlow), 0),
+                    NodeElementArchetype.Factory.Input(1, "Condition", true, typeof(bool), 1, 0),
+                    NodeElementArchetype.Factory.Output(0, "True", typeof(MaterialExecutionFlow), 2, true),
+                    NodeElementArchetype.Factory.Output(1, "False", typeof(MaterialExecutionFlow), 3, true),
+                    NodeElementArchetype.Factory.Output(2, "Completed", typeof(MaterialExecutionFlow), 4, true),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 36, Title = "For Loop (Legacy Count)",
+                AlternativeTitles = new[] { "for", "loop" },
+                Description = "Runs Body for Count iterations, then Completed. Index is available only inside Body.",
+                Flags = NodeFlags.MaterialGraph | NodeFlags.NoSpawnViaGUI, Size = new Float2(210, 90),
+                DefaultValues = new object[] { 0, 4, 64 },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute", true, typeof(MaterialExecutionFlow), 0),
+                    NodeElementArchetype.Factory.Input(1, "Start", true, typeof(int), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "Count", true, typeof(int), 2, 1),
+                    NodeElementArchetype.Factory.Output(0, "Body", typeof(MaterialExecutionFlow), 3, true),
+                    NodeElementArchetype.Factory.Output(1, "Completed", typeof(MaterialExecutionFlow), 4, true),
+                    NodeElementArchetype.Factory.Output(2, "Index", typeof(int), 5),
+                },
+            },
+            new NodeArchetype
+            {
+                TypeID = 42, Title = "Shader For Loop",
+                AlternativeTitles = new[] { "for", "loop" },
+                Description = "Runs Body from Start to End (exclusive), then Completed. No maximum-iteration setting. Index is available inside Body.",
+                Flags = NodeFlags.MaterialGraph, Size = new Float2(210, 90),
+                DefaultValues = new object[] { 0, 4 },
+                Elements = new[]
+                {
+                    NodeElementArchetype.Factory.Input(0, "Execute", true, typeof(MaterialExecutionFlow), 0),
+                    NodeElementArchetype.Factory.Input(1, "Start", true, typeof(int), 1, 0),
+                    NodeElementArchetype.Factory.Input(2, "End", true, typeof(int), 2, 1),
+                    NodeElementArchetype.Factory.Output(0, "Body", typeof(MaterialExecutionFlow), 3, true),
+                    NodeElementArchetype.Factory.Output(1, "Completed", typeof(MaterialExecutionFlow), 4, true),
+                    NodeElementArchetype.Factory.Output(2, "Index", typeof(int), 5),
+                },
+            },
+            ShaderTemp(37, "Declare Shader Temp"),
+            ShaderTemp(38, "Set Shader Temp"),
+            ShaderTemp(39, "Get Shader Temp"),
+            ShaderBufferNodes.Layout(),
+            ShaderBufferNodes.Read(),
+            NoiseTextureNode.Definition,
         };
     }
 }

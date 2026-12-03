@@ -311,7 +311,7 @@ public:
     /// <returns>The X component.</returns>
     ShaderGraphValue GetX() const
     {
-        return ShaderGraphValue(VariantType::Types::Float, Value + _subs[0]);
+        return ShaderGraphValue(Type == VariantType::Int2 || Type == VariantType::Int3 || Type == VariantType::Int4 ? VariantType::Int : VariantType::Float, Value + _subs[0]);
     }
 
     /// <summary>

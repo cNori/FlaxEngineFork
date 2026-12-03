@@ -1,8 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "DirectionalLight.h"
-#include "Engine/Graphics/RendererV2/RenderCollectionContext.h"
-#include "Engine/Graphics/RendererV2/RenderCompositor.h"
+#include "Engine/Renderer/Renderer.h"
+#include "Engine/Renderer/RendererV2/Proxys/FlaxActorDataProxies.h"
 #include "Engine/Graphics/RenderTask.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/Renderer/RenderList.h"
@@ -19,15 +19,13 @@ DirectionalLight::DirectionalLight(const SpawnParams& params)
     Brightness = 8.0f;
 }
 
-void DirectionalLight::Collect(RenderCollectionContext& context)
-{
-    if (context.Compositor)
-        context.Compositor->SubmitLight(context.Pipeline, this);
-}
-
 void DirectionalLight::Draw(RenderContextBatch& renderContextBatch)
 {
-    const RenderContext& renderContext = renderContextBatch.GetMainContext();
+    CollectLightData(renderContextBatch.GetMainContext());
+}
+
+void DirectionalLight::CollectLightData(RenderContext& renderContext)
+{
     float brightness = Brightness;
     AdjustBrightness(renderContext.View, brightness);
     Float3 color = Color.ToFloat3() * (Color.A * brightness);
@@ -116,4 +114,31 @@ void DirectionalLight::OnTransformChanged()
 
     _box = BoundingBox(_transform.Translation);
     _sphere = BoundingSphere(_transform.Translation, 0.0f);
+}
+
+DirectionalLight::~DirectionalLight()
+{
+    Renderer::PipelineChanged.Unbind<DirectionalLight, &DirectionalLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistration.Reset();
+}
+void DirectionalLight::RefreshRenderPipelineRegistration(RenderPipeline* pipeline)
+{
+    _pipelineRegistration.Register(pipeline, pipeline ? CreateRenderPipelineLightProxy(this) : nullptr);
+}
+void DirectionalLight::Initialize()
+{
+    LightWithShadow::Initialize();
+    if (!_pipelineRegistrationBound)
+    {
+        _pipelineRegistrationBound = true;
+        Renderer::PipelineChanged.Bind<DirectionalLight, &DirectionalLight::RefreshRenderPipelineRegistration>(this);
+        RefreshRenderPipelineRegistration(Renderer::Pipeline.Get());
+    }
+}
+void DirectionalLight::OnDeleteObject()
+{
+    Renderer::PipelineChanged.Unbind<DirectionalLight, &DirectionalLight::RefreshRenderPipelineRegistration>(this);
+    _pipelineRegistrationBound = false;
+    _pipelineRegistration.Reset();
+    LightWithShadow::OnDeleteObject();
 }
