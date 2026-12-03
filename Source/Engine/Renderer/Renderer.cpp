@@ -1,6 +1,8 @@
 // Copyright (c) Wojciech Figat. All rights reserved.
 
 #include "Renderer.h"
+#include "Engine/Graphics/RendererV2/RenderCompositor.h"
+#include "Engine/Graphics/RendererV2/DefaultPipeline.h"
 #include "Engine/Graphics/GPUContext.h"
 #include "Engine/Graphics/GPUPass.h"
 #include "Engine/Graphics/RenderTargetPool.h"
@@ -77,6 +79,19 @@ void RenderInner(RenderContext& renderContext, RenderContextBatch& renderContext
 bool RendererService::Init()
 {
     PROFILE_MEM(Graphics);
+
+    //init crap
+    //magic flax maze bypass
+    MainRenderTask::Instance->CompositorV2 = New<RenderCompositor>();
+    //construct render pipeline here
+    auto defaultPipeline = MainRenderTask::Instance->CompositorV2->CreateRenderPipeline<DefaultPipeline>("DefaultPipeline");
+    if (defaultPipeline)
+    {
+        if (const auto* graphicsSettings = GraphicsSettings::Get())
+            defaultPipeline->GraphicSettings = graphicsSettings->RendererV2Settings;
+    }
+    MainRenderTask::Instance->CompositorV2->SetActivePipeline(defaultPipeline);
+
 
     // Register passes
     PassList.EnsureCapacity(64);
@@ -384,6 +399,8 @@ static void Setup(GPUContext* context, RenderContext& renderContext)
         auto aaMode = EnumHasAnyFlags(renderContext.View.Flags, ViewFlags::AntiAliasing) ? renderContext.List->Settings.AntiAliasing.Mode : AntialiasingMode::None;
         if (aaMode == AntialiasingMode::TemporalAntialiasing && renderContext.View.IsOrthographicProjection())
             aaMode = AntialiasingMode::None; // TODO: support TAA in ortho projection (see RenderView::Prepare to jitter projection matrix better)
+        if (aaMode == AntialiasingMode::TemporalAntialiasing && PLATFORM_WEB)
+            aaMode = AntialiasingMode::None; // TODO: support TAA in Web (jittering issues)
         renderContext.List->Settings.AntiAliasing.Mode = aaMode;
     }
 

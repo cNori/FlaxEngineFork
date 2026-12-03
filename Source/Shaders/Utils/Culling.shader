@@ -120,3 +120,102 @@ void CS_HZBCull(uint DispatchThreadId : SV_DispatchThreadID)
 }
 
 #endif
+
+#ifdef _CS_V2DepthOcclusion
+META_CB_BEGIN(2, V2OcclusionData)
+float4x4 OcclusionViewProjection;
+uint OcclusionWidth;
+uint OcclusionHeight;
+uint OcclusionCount;
+uint OcclusionGroupsPerRow;
+META_CB_END
+#endif
+
+#ifdef _CS_V2DepthOcclusion
+struct V2OcclusionBounds
+{
+    float4 Minimum;
+    float4 Maximum;
+};
+
+Texture2D<float> OccluderDepth : register(t5);
+StructuredBuffer<V2OcclusionBounds> V2OcclusionBoxes : register(t6);
+RWStructuredBuffer<uint> V2OcclusionResults : register(u0);
+groupshared uint HasVisiblePixel;
+
+META_CS(true, FEATURE_LEVEL_SM5)
+[numthreads(64, 1, 1)]
+void CS_V2DepthOcclusion(uint3 group : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    uint objectIndex = group.y * OcclusionGroupsPerRow + group.x;
+    if (objectIndex >= OcclusionCount)
+        return;
+
+    V2OcclusionBounds box = V2OcclusionBoxes[objectIndex];
+    float2 minUV = 1, maxUV = 0;
+    float nearest = DEPTH_RANGE_MAX;
+    bool valid = box.Minimum.w != 0;
+    UNROLL
+    for (uint corner = 0; corner < 8; corner++)
+    {
+        float3 position = float3(
+            (corner & 1) ? box.Maximum.x : box.Minimum.x,
+            (corner & 2) ? box.Maximum.y : box.Minimum.y,
+            (corner & 4) ? box.Maximum.z : box.Minimum.z);
+        float4 clip = PROJECT_POINT(float4(position, 1), OcclusionViewProjection);
+        if (!(clip.w > 0 && clip.z > 0 && clip.z < clip.w))
+        {
+            valid = false;
+            break;
+        }
+        float3 ndc = clip.xyz / clip.w;
+        float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
+        minUV = min(minUV, uv);
+        maxUV = max(maxUV, uv);
+#if REVERSE_Z
+        nearest = max(nearest, ndc.z);
+#else
+        nearest = min(nearest, ndc.z);
+#endif
+    }
+
+    uint2 size = uint2(OcclusionWidth, OcclusionHeight);
+    uint2 first = uint2(floor(saturate(minUV) * size));
+    uint2 last = uint2(ceil(saturate(maxUV) * size));
+    if (!valid || any(last <= first))
+    {
+        if (thread == 0)
+            V2OcclusionResults[objectIndex] = 1;
+        return;
+    }
+
+    uint2 extent = last - first;
+    if (thread == 0)
+        HasVisiblePixel = 0;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint index = thread; index < extent.x * extent.y; index += 64)
+    {
+        uint2 pixel = first + uint2(index % extent.x, index / extent.x);
+        float depth = OccluderDepth.Load(int3(pixel, 0));
+        if (depth == DEPTH_RANGE_MAX || !DEPTH_CMP(depth, nearest) || abs(depth - nearest) <= 1e-6)
+        {
+            InterlockedOr(HasVisiblePixel, 1);
+            break;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (thread == 0)
+        V2OcclusionResults[objectIndex] = HasVisiblePixel;
+}
+
+#endif
+
+#ifdef _CS_V2ShadowIndirectArgs
+#include "./Flax/Utils/IndirectDraw.hlsl"
+META_CS(true, FEATURE_LEVEL_SM5)
+[numthreads(64, 1, 1)]
+void CS_V2ShadowIndirectArgs(uint index : SV_DispatchThreadID)
+{
+    V2BuildIndirectDraw(index);
+}
+#endif

@@ -14,12 +14,13 @@
 #include "Engine/Graphics/Models/ModelInstanceEntry.h"
 #include "Engine/Content/Assets/Model.h"
 #endif
+#include "Engine/Graphics/RendererV2/RV2.h"
 
 /// <summary>
 /// Describes the camera projection and view. Provides information about how to render scene (viewport location and direction, etc.).
 /// </summary>
 API_CLASS(Sealed, Attributes="ActorContextMenu(\"New/Camera\"), ActorToolbox(\"Visuals\")")
-class FLAXENGINE_API Camera : public Actor
+class FLAXENGINE_API Camera : public Actor, public ICamera
 {
     DECLARE_SCENE_OBJECT(Camera);
 
@@ -280,4 +281,18 @@ protected:
 #if USE_EDITOR
     void BeginPlay(SceneBeginData* data) override;
 #endif
+
+    
+
+public:
+    // Inherited via ICamera
+    uint64 GetIC_RenderTypeId() override;
+    Matrix GetIC_Projection() override;
+    void* GetIC_WorldTransform() override { return (void*)&GetTransform(); }
+
+    // part of v2 renderer
+    void Collect(RenderCollectionContext& context) override
+    {
+        context.Compositor->Submit(context.Pipeline, static_cast<ICamera*>(this));
+    }
 };

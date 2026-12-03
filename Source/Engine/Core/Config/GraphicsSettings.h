@@ -5,6 +5,8 @@
 #include "Engine/Core/Config/Settings.h"
 #include "Engine/Graphics/Enums.h"
 #include "Engine/Graphics/PostProcessSettings.h"
+#include "Engine/Content/JsonAssetReference.h"
+#include "Engine/Graphics/RendererV2/RenderPipelineGraphicSettings.h"
 
 class FontAsset;
 
@@ -54,6 +56,10 @@ public:
     API_FIELD(Attributes="EditorOrder(20), EditorDisplay(\"General\", \"Use V-Sync\")")
     bool UseVSync = false;
 
+    /// <summary>Graphics configuration loaded by the built-in V2 render pipeline at startup.</summary>
+    API_FIELD(Attributes="EditorDisplay(\"Renderer V2\", \"Pipeline Graphics Settings\")")
+    JsonAssetReference<RenderPipelineGraphicSettings> RendererV2Settings;
+
 public:
     /// <summary>
     /// Anti Aliasing quality setting.
@@ -101,7 +107,7 @@ public:
     /// <summary>
     /// The type of the occlusion culling (implements IOcclusionCulling) that will be used to test visibility of the objects and skip rendering occluded ones. Can be left empty to use frustum-culling only.
     /// </summary>
-    API_FIELD(Attributes="EditorOrder(1450), EditorDisplay(\"Culling\"), TypeReference(typeof(IOcclusionCulling)), CustomEditorAlias(\"FlaxEditor.CustomEditors.Editors.TypeNameEditor\")")
+    API_FIELD(Attributes="EditorOrder(1450), EditorDisplay(\"Culling\"), TypeReference(typeof(IOcclusionCulling), CanSpawn=true), CustomEditorAlias(\"FlaxEditor.CustomEditors.Editors.TypeNameEditor\")")
     StringAnsi OcclusionCulling;
 
     /// <summary>
