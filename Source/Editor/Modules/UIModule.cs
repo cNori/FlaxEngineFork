@@ -16,7 +16,6 @@ using FlaxEditor.Windows;
 using FlaxEngine;
 using FlaxEngine.GUI;
 using FlaxEngine.Json;
-using MasterDockPanel = FlaxEditor.GUI.Docking.MasterDockPanel;
 using FlaxEditor.Content.Settings;
 using FlaxEditor.Options;
 
@@ -76,8 +75,6 @@ namespace FlaxEditor.Modules
         private int _statusID = 1;
         private ContentStats _contentStats;
         private bool _progressFailed;
-
-        ContextMenuSingleSelectGroup<int> _numberOfClientsGroup = new ContextMenuSingleSelectGroup<int>();
 
         /// <summary>
         /// Defines a viewport scaling option.
@@ -180,6 +177,10 @@ namespace FlaxEditor.Modules
         private ToolStripButton _toolStripPlay;
         private ToolStripButton _toolStripPause;
         private ToolStripButton _toolStripStep;
+        private ContextMenuSingleSelectGroup<InterfaceOptions.PlayAction> _toolStripPlayAction;
+        private ContextMenuSingleSelectGroup<InterfaceOptions.GameWindowMode> _toolStripPlayWindowMode;
+        private ContextMenuSingleSelectGroup<BuildConfiguration> _toolStripCookConfiguration;
+        private ContextMenuSingleSelectGroup<int> _toolStripCookNumberOfClients;
 
         /// <summary>
         /// The main menu control.
@@ -199,7 +200,7 @@ namespace FlaxEditor.Modules
         /// <summary>
         /// The master dock panel for all Editor windows.
         /// </summary>
-        public MasterDockPanel MasterPanel = new MasterDockPanel();
+        public GUI.Docking.MasterDockPanel MasterPanel = new ();
 
         /// <summary>
         /// The status strip control.
@@ -313,7 +314,7 @@ namespace FlaxEditor.Modules
             if (isDuringBreakpointHang)
             {
                 play.Checked = false;
-                play.Icon = Editor.Icons.Stop64;
+                play.Icon = Editor.Icons.Generic_Stop;
                 pause.Enabled = false;
                 pause.Checked = true;
                 pause.AutoCheck = false;
@@ -322,7 +323,7 @@ namespace FlaxEditor.Modules
             else if (isPlayMode)
             {
                 play.Checked = false;
-                play.Icon = Editor.Icons.Stop64;
+                play.Icon = Editor.Icons.Generic_Stop;
                 pause.Enabled = true;
                 pause.Checked = Editor.StateMachine.PlayingState.IsPaused;
                 pause.AutoCheck = false;
@@ -331,7 +332,7 @@ namespace FlaxEditor.Modules
             else
             {
                 play.Checked = Editor.Simulation.IsPlayModeRequested;
-                play.Icon = Editor.Icons.Play64;
+                play.Icon = Editor.Icons.Generic_Play;
                 pause.Enabled = canEnterPlayMode;
                 pause.AutoCheck = true;
                 step.Enabled = false;
@@ -492,13 +493,11 @@ namespace FlaxEditor.Modules
             mainWindow.BackgroundColor = Style.Current.Background;
 
             InitViewportScaleOptions();
-
-            InitSharedMenus();
+            InitWindowDecorations(mainWindow);
             InitMainMenu(mainWindow);
             InitToolstrip(mainWindow);
             InitStatusBar(mainWindow);
             InitDockPanel(mainWindow);
-            InitWindowDecorations(mainWindow);
 
             Editor.Options.OptionsChanged += OnOptionsChanged;
             Editor.CodeEditing.SelectedEditorChanged += OnSelectedCodeEditorChanged;
@@ -641,22 +640,6 @@ namespace FlaxEditor.Modules
             return dialog;
         }
 
-        private void InitSharedMenus()
-        {
-            for (int i = 1; i <= 4; i++)
-                _numberOfClientsGroup.AddItem(i.ToString(), i);
-
-            _numberOfClientsGroup.Selected = Editor.Options.Options.Interface.NumberOfGameClientsToLaunch;
-            _numberOfClientsGroup.SelectedChanged = value =>
-            {
-                var options = Editor.Options.Options;
-                options.Interface.NumberOfGameClientsToLaunch = value;
-                Editor.Options.Apply(options);
-            };
-
-            Editor.Options.OptionsChanged += options => { _numberOfClientsGroup.Selected = options.Interface.NumberOfGameClientsToLaunch; };
-        }
-
         private void InitMainMenu(RootControl mainWindow)
         {
             MainMenu = new MainMenu()
@@ -672,7 +655,7 @@ namespace FlaxEditor.Modules
             MenuFile = MainMenu.AddButton("File");
             var cm = MenuFile.ContextMenu;
             cm.VisibleChanged += OnMenuFileShowHide;
-            _menuFileSaveAll = cm.AddButton("Save All", inputOptions.Save, Editor.SaveAll);
+            _menuFileSaveAll = cm.AddButton("Save all scenes and assets", inputOptions.Save, Editor.SaveAll);
             _menuFileSaveScenes = cm.AddButton("Save scenes", inputOptions.SaveScenes, Editor.Scene.SaveScenes);
             _menuFileCloseScenes = cm.AddButton("Close scenes", inputOptions.CloseScenes, Editor.Scene.CloseAllScenes);
             _menuFileReloadScenes = cm.AddButton("Reload scenes", Editor.Scene.ReloadScenes);
@@ -728,9 +711,6 @@ namespace FlaxEditor.Modules
             _menuGamePlayCurrentScenes = cm.AddButton("Play Current Scenes", inputOptions.PlayCurrentScenes, Editor.Simulation.RequestPlayScenesOrStopPlay);
             _menuGameStop = cm.AddButton("Stop Game", inputOptions.Play, Editor.Simulation.RequestStopPlay);
             _menuGamePause = cm.AddButton("Pause", inputOptions.Pause, Editor.Simulation.RequestPausePlay);
-            cm.AddSeparator();
-            var numberOfClientsMenu = cm.AddChildMenu("Number of game clients");
-            _numberOfClientsGroup.AddItemsToContextMenu(numberOfClientsMenu.ContextMenu);
             cm.AddSeparator();
             _menuGameCookAndRun = cm.AddButton("Cook & Run", inputOptions.CookAndRun, Editor.Windows.GameCookerWin.BuildAndRun);
             _menuGameCookAndRun.LinkTooltip("Runs Game Cooker to build the game for this platform and runs the game after.");
@@ -885,6 +865,11 @@ namespace FlaxEditor.Modules
 
             MainMenuShortcutKeysUpdated?.Invoke();
 
+            _toolStripCookConfiguration.Selected = options.Interface.CookAndRunBuildConfiguration;
+            _toolStripCookNumberOfClients.Selected = options.Interface.NumberOfGameClientsToLaunch;
+            _toolStripPlayAction.Selected = options.Interface.PlayButtonAction;
+            _toolStripPlayWindowMode.Selected = options.Interface.DefaultGameWindowMode;
+
             UpdateToolstrip();
         }
 
@@ -899,56 +884,85 @@ namespace FlaxEditor.Modules
 
             ToolStrip = new ToolStrip(34.0f, MainMenu.Bottom)
             {
+                BackgroundColor = Style.Current.DarkBackground,
                 Parent = mainWindow,
             };
 
-            _toolStripSaveAll = ToolStrip.AddButton(Editor.Icons.Save64, Editor.SaveAll).LinkTooltip("Save all", ref inputOptions.Save);
+            var icons = Editor.Icons;
+            _toolStripSaveAll = ToolStrip.AddButton(icons.Generic_Save, Editor.SaveAll).LinkTooltip("Save all", ref inputOptions.Save);
             ToolStrip.AddSeparator();
-            _toolStripUndo = ToolStrip.AddButton(Editor.Icons.Undo64, Editor.PerformUndo).LinkTooltip("Undo", ref inputOptions.Undo);
-            _toolStripRedo = ToolStrip.AddButton(Editor.Icons.Redo64, Editor.PerformRedo).LinkTooltip("Redo", ref inputOptions.Redo);
+            _toolStripUndo = ToolStrip.AddButton(icons.Generic_Undo, Editor.PerformUndo).LinkTooltip("Undo", ref inputOptions.Undo);
+            _toolStripRedo = ToolStrip.AddButton(icons.Generic_Redo, Editor.PerformRedo).LinkTooltip("Redo", ref inputOptions.Redo);
             ToolStrip.AddSeparator();
-            _toolStripTranslate = ToolStrip.AddButton(Editor.Icons.Translate32, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Translate).LinkTooltip("Change Gizmo tool mode to Translate", ref inputOptions.TranslateMode);
-            _toolStripRotate = ToolStrip.AddButton(Editor.Icons.Rotate32, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Rotate).LinkTooltip("Change Gizmo tool mode to Rotate", ref inputOptions.RotateMode);
-            _toolStripScale = ToolStrip.AddButton(Editor.Icons.Scale32, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Scale).LinkTooltip("Change Gizmo tool mode to Scale", ref inputOptions.ScaleMode);
-            ToolStrip.AddSeparator();
-
-            // Play
-            _toolStripPlay = ToolStrip.AddButton(Editor.Icons.Play64, Editor.Simulation.DelegatePlayOrStopPlayInEditor).LinkTooltip("Play In Editor", ref inputOptions.Play);
-            _toolStripPlay.ContextMenu = new ContextMenu();
-            var playSubMenu = _toolStripPlay.ContextMenu.AddChildMenu("Play button action");
-            var playActionGroup = new ContextMenuSingleSelectGroup<InterfaceOptions.PlayAction>();
-            playActionGroup.AddItem("Play Game", InterfaceOptions.PlayAction.PlayGame, null, "Launches the game from the First Scene defined in the project settings.");
-            playActionGroup.AddItem("Play Scenes", InterfaceOptions.PlayAction.PlayScenes, null, "Launches the game using the scenes currently loaded in the editor.");
-            playActionGroup.AddItemsToContextMenu(playSubMenu.ContextMenu);
-            playActionGroup.Selected = Editor.Options.Options.Interface.PlayButtonAction;
-            playActionGroup.SelectedChanged = SetPlayAction;
-            Editor.Options.OptionsChanged += options => { playActionGroup.Selected = options.Interface.PlayButtonAction; };
-            var windowModesGroup = new ContextMenuSingleSelectGroup<InterfaceOptions.GameWindowMode>();
-            var windowTypeMenu = _toolStripPlay.ContextMenu.AddChildMenu("Game window mode");
-            windowModesGroup.AddItem("Docked", InterfaceOptions.GameWindowMode.Docked, null, "Shows the game window docked, inside the editor");
-            windowModesGroup.AddItem("Popup", InterfaceOptions.GameWindowMode.PopupWindow, null, "Shows the game window as a popup");
-            windowModesGroup.AddItem("Maximized", InterfaceOptions.GameWindowMode.MaximizedWindow, null, "Shows the game window maximized (Same as pressing F11)");
-            windowModesGroup.AddItem("Borderless", InterfaceOptions.GameWindowMode.BorderlessWindow, null, "Shows the game window borderless");
-            windowModesGroup.AddItemsToContextMenu(windowTypeMenu.ContextMenu);
-            windowModesGroup.Selected = Editor.Options.Options.Interface.DefaultGameWindowMode;
-            windowModesGroup.SelectedChanged = SetGameWindowMode;
-            Editor.Options.OptionsChanged += options => { windowModesGroup.Selected = options.Interface.DefaultGameWindowMode; };
-
-            _toolStripPause = ToolStrip.AddButton(Editor.Icons.Pause64, Editor.Simulation.RequestResumeOrPause).LinkTooltip("Pause/Resume game", ref inputOptions.Pause);
-            _toolStripStep = ToolStrip.AddButton(Editor.Icons.Skip64, Editor.Simulation.RequestPlayOneFrame).LinkTooltip("Step one frame in game", ref inputOptions.StepFrame);
-
+            _toolStripTranslate = ToolStrip.AddButton(icons.Transform_Translate, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Translate).LinkTooltip("Change Gizmo tool mode to Translate", ref inputOptions.TranslateMode);
+            _toolStripRotate = ToolStrip.AddButton(icons.Transform_Rotate, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Rotate).LinkTooltip("Change Gizmo tool mode to Rotate", ref inputOptions.RotateMode);
+            _toolStripScale = ToolStrip.AddButton(icons.Transform_Scale, () => Editor.MainTransformGizmo.ActiveMode = TransformGizmoBase.Mode.Scale).LinkTooltip("Change Gizmo tool mode to Scale", ref inputOptions.ScaleMode);
             ToolStrip.AddSeparator();
 
             // Build scenes
-            _toolStripBuildScenes = ToolStrip.AddButton(Editor.Icons.Build64, Editor.BuildScenesOrCancel).LinkTooltip("Build scenes data - CSG, navmesh, static lighting, env probes - configurable via Build Actions in editor options", ref inputOptions.BuildScenesData);
+            _toolStripBuildScenes = ToolStrip.AddButton(icons.Generic_Build, Editor.BuildScenesOrCancel).LinkTooltip("Build scenes data - CSG, navmesh, static lighting, env probes - configurable via Build Actions in editor options", ref inputOptions.BuildScenesData);
 
             // Cook and run
-            _toolStripCook = ToolStrip.AddButton(Editor.Icons.ShipIt64, Editor.Windows.GameCookerWin.BuildAndRun).LinkTooltip("Cook & Run - build game for the current platform and run it locally", ref inputOptions.CookAndRun);
+            _toolStripCook = ToolStrip.AddButton(icons.Generic_ShipIt, Editor.Windows.GameCookerWin.BuildAndRun).LinkTooltip("Cook & Run - build game for the current platform and run it locally", ref inputOptions.CookAndRun);
             _toolStripCook.ContextMenu = new ContextMenu();
-            _toolStripCook.ContextMenu.AddButton("Run cooked game", Editor.Windows.GameCookerWin.RunCooked);
-            _toolStripCook.ContextMenu.AddSeparator();
-            var numberOfClientsMenu = _toolStripCook.ContextMenu.AddChildMenu("Number of game clients");
-            _numberOfClientsGroup.AddItemsToContextMenu(numberOfClientsMenu.ContextMenu);
+            {
+                _toolStripCook.ContextMenu.AddButton("Run cooked game", Editor.Windows.GameCookerWin.RunCooked);
+                _toolStripCook.ContextMenu.AddSeparator();
+                var configurationMenu = _toolStripCook.ContextMenu.AddChildMenu("Configuration");
+                _toolStripCookConfiguration = new ContextMenuSingleSelectGroup<BuildConfiguration>();
+                _toolStripCookConfiguration.AddItem(BuildConfiguration.Debug);
+                _toolStripCookConfiguration.AddItem(BuildConfiguration.Development);
+                _toolStripCookConfiguration.AddItem(BuildConfiguration.Release);
+                _toolStripCookConfiguration.Selected = Editor.Options.Options.Interface.CookAndRunBuildConfiguration;
+                _toolStripCookConfiguration.SelectedChanged = value =>
+                {
+                    var options = Editor.Options.Options;
+                    options.Interface.CookAndRunBuildConfiguration = value;
+                    Editor.Options.Apply(options);
+                };
+                _toolStripCookConfiguration.AddItemsToContextMenu(configurationMenu.ContextMenu);
+                var numberOfClientsMenu = _toolStripCook.ContextMenu.AddChildMenu("Number of game clients");
+                _toolStripCookNumberOfClients = new ContextMenuSingleSelectGroup<int>();
+                for (int i = 1; i <= 4; i++)
+                    _toolStripCookNumberOfClients.AddItem(i.ToString(), i);
+                _toolStripCookNumberOfClients.Selected = Editor.Options.Options.Interface.NumberOfGameClientsToLaunch;
+                _toolStripCookNumberOfClients.SelectedChanged = value =>
+                {
+                    var options = Editor.Options.Options;
+                    options.Interface.NumberOfGameClientsToLaunch = value;
+                    Editor.Options.Apply(options);
+                };
+                _toolStripCookNumberOfClients.AddItemsToContextMenu(numberOfClientsMenu.ContextMenu);
+            }
+
+            // Play
+            _toolStripPlay = ToolStrip.AddButton(icons.Generic_Play, Editor.Simulation.DelegatePlayOrStopPlayInEditor).LinkTooltip("Play In Editor", ref inputOptions.Play);
+            _toolStripPlay.ContextMenu = new ContextMenu();
+            {
+                var playSubMenu = _toolStripPlay.ContextMenu.AddChildMenu("Play button action");
+                var playActionGroup = new ContextMenuSingleSelectGroup<InterfaceOptions.PlayAction>();
+                playActionGroup.AddItem("Play Game", InterfaceOptions.PlayAction.PlayGame, null, "Launches the game from the First Scene defined in the project settings.");
+                playActionGroup.AddItem("Play Scenes", InterfaceOptions.PlayAction.PlayScenes, null, "Launches the game using the scenes currently loaded in the editor.");
+                playActionGroup.AddItemsToContextMenu(playSubMenu.ContextMenu);
+                playActionGroup.Selected = Editor.Options.Options.Interface.PlayButtonAction;
+                playActionGroup.SelectedChanged = SetPlayAction;
+                _toolStripPlayAction = playActionGroup;
+            }
+            {
+                var windowTypeMenu = _toolStripPlay.ContextMenu.AddChildMenu("Game window mode");
+                var windowModesGroup = new ContextMenuSingleSelectGroup<InterfaceOptions.GameWindowMode>();
+                windowModesGroup.AddItem("Docked", InterfaceOptions.GameWindowMode.Docked, null, "Shows the game window docked, inside the editor");
+                windowModesGroup.AddItem("Popup", InterfaceOptions.GameWindowMode.PopupWindow, null, "Shows the game window as a popup");
+                windowModesGroup.AddItem("Maximized", InterfaceOptions.GameWindowMode.MaximizedWindow, null, "Shows the game window maximized (Same as pressing F11)");
+                windowModesGroup.AddItem("Borderless", InterfaceOptions.GameWindowMode.BorderlessWindow, null, "Shows the game window borderless");
+                windowModesGroup.AddItemsToContextMenu(windowTypeMenu.ContextMenu);
+                windowModesGroup.Selected = Editor.Options.Options.Interface.DefaultGameWindowMode;
+                windowModesGroup.SelectedChanged = SetGameWindowMode;
+                _toolStripPlayWindowMode = windowModesGroup;
+            }
+            _toolStripPause = ToolStrip.AddButton(icons.Generic_Pause, Editor.Simulation.RequestResumeOrPause).LinkTooltip("Pause/Resume game", ref inputOptions.Pause);
+            _toolStripStep = ToolStrip.AddButton(icons.Generic_SkipFrame, Editor.Simulation.RequestPlayOneFrame).LinkTooltip("Step one frame in game", ref inputOptions.StepFrame);
+            _toolStripPlay.AnchorPreset = _toolStripPause.AnchorPreset = _toolStripStep.AnchorPreset = AnchorPresets.MiddleCenter;
 
             UpdateToolstrip();
         }
@@ -962,7 +976,8 @@ namespace FlaxEditor.Modules
                 Parent = mainWindow,
                 Offsets = new Margin(0, 0, -StatusBar.DefaultHeight, StatusBar.DefaultHeight),
             };
-            // Output log button
+
+            // Output Log button
             _outputLogButton = new Button()
             {
                 AnchorPreset = AnchorPresets.TopLeft,
@@ -970,7 +985,7 @@ namespace FlaxEditor.Modules
                 Visible = false,
                 Text = "",
                 Width = 200,
-                TooltipText = "Opens or shows the output log window.",
+                TooltipText = "Opens or shows the Output Log window.",
                 BackgroundColor = Color.Transparent,
                 BorderColor = Color.Transparent,
                 BackgroundColorHighlighted = Color.Transparent,
@@ -1004,6 +1019,7 @@ namespace FlaxEditor.Modules
             };
             _progressLabel = new Label
             {
+                ClipText = false,
                 HorizontalAlignment = TextAlignment.Far,
                 AnchorPreset = AnchorPresets.HorizontalStretchMiddle,
                 Parent = progressPanel,

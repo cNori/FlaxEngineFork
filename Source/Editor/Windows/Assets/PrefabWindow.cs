@@ -25,7 +25,7 @@ namespace FlaxEditor.Windows.Assets
     {
         private readonly SplitPanel _split1;
         private readonly SplitPanel _split2;
-        private readonly TextBox _searchBox;
+        private readonly SearchBox _searchBox;
         private readonly Panel _treePanel;
         private readonly PrefabTree _tree;
         private readonly PrefabWindowViewport _viewport;
@@ -154,31 +154,10 @@ namespace FlaxEditor.Windows.Assets
             };
 
             // Prefab structure tree searching query input box
-            var headerPanel = new ContainerControl
-            {
-                AnchorPreset = AnchorPresets.HorizontalStretchTop,
-                BackgroundColor = Style.Current.Background,
-                IsScrollable = false,
-                Offsets = new Margin(0, 0, 0, 18 + 6),
-            };
-            _searchBox = new SearchBox
-            {
-                AnchorPreset = AnchorPresets.HorizontalStretchMiddle,
-                Parent = headerPanel,
-                Bounds = new Rectangle(4, 4, headerPanel.Width - 8, 18),
-                TooltipText = "Search the prefab.\n\nYou can prefix your search with different search operators:\ns: -> Actor with script of type\na: -> Actor type\nc: -> Control type",
-            };
+            SceneEditingTools.BuildTreePanel(sceneTreePanel, out _searchBox, out _treePanel);
             _searchBox.TextChanged += OnSearchBoxTextChanged;
 
             // Prefab structure tree
-            _treePanel = new Panel
-            {
-                AnchorPreset = AnchorPresets.StretchAll,
-                Offsets = new Margin(0.0f, 0.0f, headerPanel.Bottom, 0.0f),
-                ScrollBars = ScrollBars.Both,
-                IsScrollable = true,
-                Parent = sceneTreePanel,
-            };
             Graph = new LocalSceneGraph(new CustomRootNode(this));
             Graph.Root.TreeNode.Expand(true);
             _tree = new PrefabTree
@@ -190,7 +169,6 @@ namespace FlaxEditor.Windows.Assets
             _tree.SelectedChanged += OnTreeSelectedChanged;
             _tree.RightClick += OnTreeRightClick;
             _tree.Parent = _treePanel;
-            headerPanel.Parent = sceneTreePanel;
 
             // Prefab viewport
             _viewport = new PrefabWindowViewport(this)
@@ -229,16 +207,17 @@ namespace FlaxEditor.Windows.Assets
             _propertiesEditor.AfterLayout += OnPresenterAfterLayout;
 
             // Toolstrip
-            _saveButton = _toolstrip.AddButton(Editor.Icons.Save64, Save).LinkTooltip("Save", ref inputOptions.Save);
+            var icons = Editor.Icons;
+            _saveButton = _toolstrip.AddButton(icons.Generic_Save, Save).LinkTooltip("Save", ref inputOptions.Save);
             _toolstrip.AddSeparator();
-            _toolStripUndo = _toolstrip.AddButton(Editor.Icons.Undo64, _undo.PerformUndo).LinkTooltip("Undo", ref inputOptions.Undo);
-            _toolStripRedo = _toolstrip.AddButton(Editor.Icons.Redo64, _undo.PerformRedo).LinkTooltip("Redo", ref inputOptions.Redo);
+            _toolStripUndo = _toolstrip.AddButton(icons.Generic_Undo, _undo.PerformUndo).LinkTooltip("Undo", ref inputOptions.Undo);
+            _toolStripRedo = _toolstrip.AddButton(icons.Generic_Redo, _undo.PerformRedo).LinkTooltip("Redo", ref inputOptions.Redo);
             _toolstrip.AddSeparator();
-            _toolStripTranslate = _toolstrip.AddButton(Editor.Icons.Translate32, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Translate).LinkTooltip("Change Gizmo tool mode to Translate", ref inputOptions.TranslateMode);
-            _toolStripRotate = _toolstrip.AddButton(Editor.Icons.Rotate32, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Rotate).LinkTooltip("Change Gizmo tool mode to Rotate", ref inputOptions.RotateMode);
-            _toolStripScale = _toolstrip.AddButton(Editor.Icons.Scale32, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Scale).LinkTooltip("Change Gizmo tool mode to Scale", ref inputOptions.ScaleMode);
+            _toolStripTranslate = _toolstrip.AddButton(icons.Transform_Translate, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Translate).LinkTooltip("Change Gizmo tool mode to Translate", ref inputOptions.TranslateMode);
+            _toolStripRotate = _toolstrip.AddButton(icons.Transform_Rotate, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Rotate).LinkTooltip("Change Gizmo tool mode to Rotate", ref inputOptions.RotateMode);
+            _toolStripScale = _toolstrip.AddButton(icons.Transform_Scale, () => _viewport.TransformGizmo.ActiveMode = TransformGizmoBase.Mode.Scale).LinkTooltip("Change Gizmo tool mode to Scale", ref inputOptions.ScaleMode);
             _toolstrip.AddSeparator();
-            _toolStripLiveReload = (ToolStripButton)_toolstrip.AddButton(Editor.Icons.Refresh64, () => LiveReload = !LiveReload).SetChecked(true).SetAutoCheck(true).LinkTooltip("Live changes preview (applies prefab changes on modification by auto)");
+            _toolStripLiveReload = (ToolStripButton)_toolstrip.AddButton(icons.Generic_RefreshRotate, () => LiveReload = !LiveReload).SetChecked(true).SetAutoCheck(true).LinkTooltip("Live changes preview (applies prefab changes on modification by auto)");
 
             Editor.Prefabs.PrefabApplied += OnPrefabApplied;
             ScriptsBuilder.ScriptsReloadBegin += OnScriptsReloadBegin;
@@ -301,6 +280,7 @@ namespace FlaxEditor.Windows.Assets
             var query = _searchBox.Text;
             var root = Graph.Root;
             root.TreeNode.UpdateFilter(query);
+            root.TreeNode.Expand(true);
 
             _tree.UnlockChildrenRecursive();
             PerformLayout();

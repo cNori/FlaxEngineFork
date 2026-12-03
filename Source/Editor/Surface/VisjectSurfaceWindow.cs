@@ -497,7 +497,7 @@ namespace FlaxEditor.Surface
             var style = Style.Current;
             var mousePosition = PointFromScreen(Input.MouseScreenPosition);
             var dragBarColor = _arrangeButtonRect.Contains(mousePosition) ? style.Foreground : style.ForegroundGrey;
-            Render2D.DrawSprite(Editor.Instance.Icons.DragBar12, _arrangeButtonRect, _arrangeButtonInUse ? Color.Orange : dragBarColor);
+            Render2D.DrawSprite(Editor.Instance.Icons.Generic_DragBar, _arrangeButtonRect, _arrangeButtonInUse ? Color.Orange : dragBarColor);
             if (_arrangeButtonInUse && ArrangeAreaCheck(out _, out var arrangeTargetRect))
             {
                 Render2D.FillRectangle(arrangeTargetRect, style.Selection);
@@ -1037,7 +1037,7 @@ namespace FlaxEditor.Surface
                 {
                     AnchorPreset = AnchorPresets.StretchAll,
                     Offsets = Margin.Zero,
-                    TabsSize = new Float2(60, 20),
+                    TabsSize = new Float2(60, Tabs.MinSize),
                     TabsTextHorizontalAlignment = TextAlignment.Center,
                     UseScroll = true,
                     Parent = _split2.Panel2
